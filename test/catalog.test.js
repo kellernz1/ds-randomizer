@@ -1493,6 +1493,17 @@ test("every class receives a primary weapon as its first pickup", async () => {
   assert.equal(foundTwoHandOnlyPrimary, true);
 });
 
+test("Deprived can stay vanilla while other classes are randomized", async () => {
+  const gameCatalog = await catalog();
+  const config = { ...defaultConfig, seed: "preserve-deprived", randomizeStartingClass: true, randomizeStartingEquipment: true, preserveDeprived: true };
+  const result = generate(config, { gameCatalog });
+  assert.equal(result.placements.startingClasses.length, 9);
+  assert.ok(result.placements.startingClasses.every((entry) => entry.slot !== "deprived" && entry.randomizeStats && entry.randomizeEquipment));
+  assert.equal(result.placementHash, generate(config, { gameCatalog }).placementHash);
+  const unprotected = generate({ ...config, preserveDeprived: false }, { gameCatalog });
+  assert.ok(unprotected.placements.startingClasses.some((entry) => entry.slot === "deprived" && entry.randomizeStats && entry.randomizeEquipment));
+});
+
 test("starting gifts exchange items with world locations", async () => {
   const gameCatalog = await catalog();
   const config = { ...defaultConfig, seed: "starting-gift-regression", randomizeStartingGifts: true };

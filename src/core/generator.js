@@ -2507,7 +2507,9 @@ function randomizeStartingClasses(config, catalog) {
   ) {
     return [];
   }
-  const classes = catalog.startingClasses;
+  const classes = catalog.startingClasses.filter(
+    (entry) => !config.preserveDeprived || entry.id !== "deprived",
+  );
   const statsRng = createStream(
     config.seed,
     "starting-classes",
@@ -2579,7 +2581,7 @@ function randomizeStartingClasses(config, catalog) {
       }
     }
   }
-  for (const startingClass of classes) {
+  for (const startingClass of catalog.startingClasses) {
     for (const row of [startingClass.display, startingClass.start]) {
       for (const field of ["equip_Wep_Right", "equip_Subwep_Right", "equip_Wep_Left", "equip_Subwep_Left"]) {
         if (Number(row[field]) >= 0) vanillaStartingWeaponIds.add(Number(row[field]));

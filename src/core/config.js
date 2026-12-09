@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-export const RANDOMIZER_VERSION = "0.6.37";
+export const RANDOMIZER_VERSION = "0.6.38";
 
 export const defaultConfig = Object.freeze({
   version: RANDOMIZER_VERSION,
@@ -25,6 +25,7 @@ export const defaultConfig = Object.freeze({
   balancedEarlyLoot: true,
   randomizeStartingClass: false,
   randomizeStartingEquipment: false,
+  preserveDeprived: false,
   fashionSouls: false,
   randomizeGifts: false,
   randomizeStartingGifts: false,
@@ -52,6 +53,7 @@ const booleanKeys = [
   "balancedEarlyLoot",
   "randomizeStartingClass",
   "randomizeStartingEquipment",
+  "preserveDeprived",
   "fashionSouls",
   "randomizeGifts",
   "randomizeStartingGifts",
