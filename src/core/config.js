@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-export const RANDOMIZER_VERSION = "0.6.38";
+export const RANDOMIZER_VERSION = "0.6.39";
 
 export const defaultConfig = Object.freeze({
   version: RANDOMIZER_VERSION,

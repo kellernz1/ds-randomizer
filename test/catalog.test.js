@@ -1058,7 +1058,8 @@ test("real catalog produces real boss and world-item placements", async () => {
   const taurus = result.placements.bosses.find(
     (entry) => entry.slot === "m10_01_00_00:c2250_0000",
   );
-  assert.equal(taurus.activationRegionId, 1012700);
+  assert.equal(taurus.activationRegionId, undefined);
+  assert.equal(taurus.forceCombatActivation, true);
   assert.deepEqual(
     [taurus.groundX, taurus.groundY, taurus.groundZ],
     [1.16, 15.82, -114.34],

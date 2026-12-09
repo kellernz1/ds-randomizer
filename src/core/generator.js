@@ -179,10 +179,8 @@ const deferredBossActivationRegions = new Map([
   // The regions used by the vanilla battle events are beyond the fog gate and
   // below the collapsing Asylum floor respectively. Waiting on the event ID
   // itself is too late and can also expose the character for one load frame.
-  // Taurus's original 1012701 region is the Titanite Demon entrance area off
-  // the bridge. Region 1012700 is centered on Taurus's spawn point and covers
-  // the actual boss arena, so replacements reliably activate after entry.
-  ["m10_01_00_00:c2250_0000", { enter: 1012700 }],
+  // Taurus replacements begin on the bridge itself and must already be
+  // visible on entry; the original combat region is near the far fog gate.
   // The Butterfly is staged outside its bridge and the vanilla encounter
   // event does not reliably wake grounded replacement bosses. Activate them
   // only after the player crosses into the arena.
