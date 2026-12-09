@@ -1493,6 +1493,21 @@ test("every class receives a primary weapon as its first pickup", async () => {
   assert.equal(foundTwoHandOnlyPrimary, true);
 });
 
+test("starting gifts exchange items with world locations", async () => {
+  const gameCatalog = await catalog();
+  const config = { ...defaultConfig, seed: "starting-gift-regression", randomizeStartingGifts: true };
+  const result = generate(config, { gameCatalog });
+  const gifts = result.placements.gifts.filter((entry) => entry.targetKind === "startingGift");
+  const placedGifts = result.placements.items.filter((entry) => entry.sourceTargetKind === "startingGift");
+  assert.equal(gifts.length, 7);
+  assert.equal(placedGifts.length, 7);
+  assert.ok(gifts.every((entry) => [2, 3].includes(entry.equipType)));
+  assert.ok(gifts.every((entry) => entry.rowId !== 2406));
+  assert.equal(generate(config, { gameCatalog }).placementHash, result.placementHash);
+  const unrestricted = generate({ ...config, progressionLogic: false }, { gameCatalog });
+  assert.ok(unrestricted.placements.gifts.some((entry) => entry.rowId === 2406));
+});
+
 test("world items, gifts, enemy drops, and shops share one deterministic pool", async () => {
   const gameCatalog = await catalog();
   const config = {

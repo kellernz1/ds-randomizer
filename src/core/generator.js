@@ -1750,7 +1750,12 @@ function randomizeExtractedItemLots(
     ...shopTargets.filter((entry) => !isBulkShopConsumable(entry)),
   ];
   const result = { items: [], gifts: [], enemyDrops: [], shops: [] };
-  if (globalTargets.length + shopOnlyTargets.length < 2) return result;
+  if (globalTargets.length + shopOnlyTargets.length < 2) {
+    if (config.randomizeStartingGifts) {
+      throw new Error("Starting-gift randomization requires randomized world items.");
+    }
+    return result;
+  }
 
   const areaNames = new Map(
     (catalog.maps || []).map((map) => [map.id, map.name]),
@@ -1866,6 +1871,55 @@ function randomizeExtractedItemLots(
       sources = keepConsumableSoulsInFiniteShops(targets, sources);
     }
     targets.forEach((target, index) => addPlacement(target, sources[index]));
+  }
+  if (config.randomizeStartingGifts) {
+    const gifts = [
+      [2401, 240, 3, "Divine Blessing"],
+      [2402, 297, 10, "Black Firebomb"],
+      [2403, 501, 1, "Twin Humanities"],
+      [2404, 371, 1, "Binoculars"],
+      [2405, 376, 1, "Pendant"],
+      ...(!config.progressionLogic ? [[2406, 2100, 1, "Master Key"]] : []),
+      [2407, 111, 1, "Tiny Being's Ring", 2],
+      [2408, 137, 1, "Old Witch's Ring", 2],
+    ].map(([rowId, itemId, quantity, name, type]) => ({
+      rowId, itemId, quantity, name, equipType: type || 3,
+      category: type === 2 ? 0x20000000 : 0x40000000,
+    }));
+    const eligible = result.items.filter((entry) =>
+      entry.targetKind === "lot" && !entry.progression &&
+      [2, 3].includes(entry.equipType) &&
+      !/(?:Titanite|\bEmber\b)/iu.test(entry.itemName) &&
+      !(entry.itemCategory === 0x20000000 && [102, 103, 138, 139].includes(entry.itemId)) &&
+      !(entry.itemCategory === 0x40000000 &&
+        ((entry.itemId >= 100 && entry.itemId <= 114) ||
+         (entry.itemId >= 377 && entry.itemId <= 384) ||
+         (entry.itemId >= 800 && entry.itemId <= 810))) &&
+      !(entry.itemCategory === 0x40000000 && entry.itemId >= 2000 && entry.itemId < 3000),
+    );
+    if (eligible.length < gifts.length) {
+      throw new Error("Starting-gift randomization requires enough randomized world items. Enable world item randomization.");
+    }
+    const rng = createStream(config.seed, "starting-gifts", EXISTING_STREAM_VERSION);
+    const selected = rng.shuffle(eligible).slice(0, gifts.length);
+    gifts.forEach((gift, index) => {
+      const placement = selected[index];
+      const incoming = { ...placement };
+      Object.assign(placement, {
+        sourceRowId: gift.rowId, sourceSlot: 1, sourceTargetKind: "startingGift",
+        sourcePool: "startingGift", itemId: gift.itemId,
+        itemCategory: gift.category, equipType: gift.equipType,
+        itemQuantity: gift.quantity, itemName: gift.name, to: gift.name,
+        originalLocation: { area: `Starting gift: ${gift.name}`, map: "CharaInitParam", itemLot: gift.rowId },
+        preserved: false,
+      });
+      result.gifts.push({
+        ...incoming, rowId: gift.rowId, targetKind: "startingGift", targetSlot: 1,
+        targetPool: "startingGift", from: gift.name,
+        preserved: false,
+        randomizedLocation: { area: `Starting gift: ${gift.name}`, map: "CharaInitParam", itemLot: gift.rowId },
+      });
+    });
   }
   return result;
 }

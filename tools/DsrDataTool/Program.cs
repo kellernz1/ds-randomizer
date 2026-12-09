@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.36";
+const string RandomizerVersion = "0.6.37";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -4876,7 +4876,7 @@ static GameParamPatchResult? PatchGameParam(
         name => name.Equals("equipId", StringComparison.Ordinal),
         "shop");
     var recoveryFlagRemaps = ApplyItemAssignments(
-        itemLotParam, shopParam, itemAssignments);
+        itemLotParam, shopParam, charaParam, itemAssignments);
     var guaranteedEnemyDropRowIds = guaranteedEnemyDrops
         ? catalog.EnemyDropLots.Select(lot => lot.RowId).Distinct().ToList()
         : new List<int>();
@@ -4957,6 +4957,13 @@ static GameParamPatchResult? PatchGameParam(
             AssertCell(row, $"lotItemId{suffix}", assignment.ItemId);
             AssertCell(row, $"lotItemCategory{suffix}", assignment.ItemCategory);
             AssertCell(row, $"lotItemNum{suffix}", assignment.ItemQuantity);
+        }
+        else if (assignment.TargetKind == "startingGift")
+        {
+            var row = verifiedChara.Rows.Single(entry => entry.ID == assignment.RowId);
+            AssertCell(row, "item_01", assignment.EquipType == 3 ? assignment.ItemId : 0);
+            AssertCell(row, "itemNum_01", assignment.EquipType == 3 ? assignment.ItemQuantity : 0);
+            AssertCell(row, "equip_Accessory01", assignment.EquipType == 2 ? assignment.ItemId : 0);
         }
         else
         {
@@ -5833,6 +5840,7 @@ static HashSet<int> ReadEventModelLockedEntities(string eventPath)
 static Dictionary<int, int> ApplyItemAssignments(
     PARAM itemLotParam,
     PARAM shopParam,
+    PARAM charaParam,
     List<ItemAssignment> assignments)
 {
     if (assignments.Count == 0)
@@ -5883,6 +5891,17 @@ static Dictionary<int, int> ApplyItemAssignments(
             AssertCell(row, $"lotItemCategory{suffix}", assignment.ItemCategory);
             AssertCell(row, $"lotItemNum{suffix}", assignment.ItemQuantity);
         }
+        else if (assignment.TargetKind == "startingGift")
+        {
+            if (assignment.RowId is < 2401 or > 2408 ||
+                assignment.EquipType is not (2 or 3) ||
+                assignment.ItemQuantity is < 1 or > 99)
+                throw new InvalidDataException("Invalid starting-gift assignment.");
+            var row = charaParam.Rows.Single(row => row.ID == assignment.RowId);
+            SetCell(row, "item_01", assignment.EquipType == 3 ? assignment.ItemId : 0);
+            SetCell(row, "itemNum_01", assignment.EquipType == 3 ? assignment.ItemQuantity : 0);
+            SetCell(row, "equip_Accessory01", assignment.EquipType == 2 ? assignment.ItemId : 0);
+        }
         else if (assignment.TargetKind == "shop")
         {
             var row = shopParam.Rows.SingleOrDefault(row => row.ID == assignment.RowId)
@@ -5918,6 +5937,7 @@ static Dictionary<int, int> ApplyItemAssignments(
     var recoveryFlagRemaps = new Dictionary<int, int>();
     foreach (var assignment in assignments.Where(assignment =>
                  assignment.SourceTargetKind == "lot" &&
+                 assignment.TargetKind != "startingGift" &&
                  recoveryItemIdentities.Contains(
                      (assignment.ItemCategory, assignment.ItemId))))
     {

@@ -4,7 +4,7 @@ A standalone, deterministic randomizer for **Dark Souls Remastered** on
 Windows. Choose what to randomize before opening the game, generate a seed, and
 activate it directly from the desktop launcher.
 
-Current version: **0.6.36**.
+Current version: **0.6.37**.
 
 Fashion Souls can randomize the helmet, chest armor, gauntlets, and leg armor
 equipped by human NPCs while preserving their weapons, AI, teams, and body parts.
@@ -38,6 +38,9 @@ download an executable. That edition requires Node.js 20+ and the .NET 8 SDK.
 - Truly randomized starting-class attributes within the vanilla 8–15 range,
   preserving each class's original level and total points; randomized weapons
   and armor remain available separately
+- Optional starting-gift shuffle exchanges character-creation gifts with world
+  items; a new character and world-item randomization are required. The Master
+  Key remains fixed when progression protection is enabled.
 - Optional progression protection and 100% enemy drop rate
 - Independent enemy seed and enemy-model exclusion list
 - Optional intact Bed of Chaos arena floor; the default keeps its vanilla route

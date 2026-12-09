@@ -29,6 +29,7 @@ const sharedKeys = Object.freeze([
   "randomizeStartingEquipment",
   "fashionSouls",
   "randomizeGifts",
+  "randomizeStartingGifts",
   "randomizeEnemyDrops",
   "useReplacementEnemyDrops",
   "guaranteedEnemyDrops",

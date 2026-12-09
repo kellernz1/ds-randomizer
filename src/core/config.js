@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-export const RANDOMIZER_VERSION = "0.6.36";
+export const RANDOMIZER_VERSION = "0.6.37";
 
 export const defaultConfig = Object.freeze({
   version: RANDOMIZER_VERSION,
@@ -27,6 +27,7 @@ export const defaultConfig = Object.freeze({
   randomizeStartingEquipment: false,
   fashionSouls: false,
   randomizeGifts: false,
+  randomizeStartingGifts: false,
   randomizeEnemyDrops: false,
   useReplacementEnemyDrops: false,
   guaranteedEnemyDrops: false,
@@ -53,6 +54,7 @@ const booleanKeys = [
   "randomizeStartingEquipment",
   "fashionSouls",
   "randomizeGifts",
+  "randomizeStartingGifts",
   "randomizeEnemyDrops",
   "useReplacementEnemyDrops",
   "guaranteedEnemyDrops",
@@ -120,6 +122,7 @@ export function validateConfig(config, { requireGame = false } = {}) {
     !config.randomizeStartingEquipment &&
     !config.fashionSouls &&
     !config.randomizeGifts &&
+    !config.randomizeStartingGifts &&
     !config.randomizeEnemyDrops &&
     !config.guaranteedEnemyDrops &&
     !config.randomizeShops
