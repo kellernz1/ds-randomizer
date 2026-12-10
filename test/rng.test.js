@@ -50,6 +50,15 @@ test("weapon requirements can be removed as the only enabled change", () => {
   assert.equal(config.removeEquipmentRequirements, true);
 });
 
+test("infinite spell uses can be the only enabled change", () => {
+  const disabled = Object.fromEntries(Object.keys(defaultConfig)
+    .filter((key) => key.startsWith("randomize"))
+    .map((key) => [key, false]));
+  const config = normalizeConfig({ ...defaultConfig, ...disabled, infiniteSpells: true });
+  assert.deepEqual(validateConfig(config), []);
+  assert.equal(config.infiniteSpells, true);
+});
+
 test("installable packages do not require an offline confirmation field", () => {
   const config = normalizeConfig({
     ...defaultConfig,

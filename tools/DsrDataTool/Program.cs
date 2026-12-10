@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.40";
+const string RandomizerVersion = "0.6.41";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -1114,6 +1114,10 @@ static PatchReport PatchEnemies(
         placementDocument.RootElement.TryGetProperty("config", out configRoot) &&
         configRoot.TryGetProperty("removeEquipmentRequirements", out var removeRequirementsElement) &&
         removeRequirementsElement.ValueKind == JsonValueKind.True;
+    var infiniteSpells =
+        placementDocument.RootElement.TryGetProperty("config", out configRoot) &&
+        configRoot.TryGetProperty("infiniteSpells", out var infiniteSpellsElement) &&
+        infiniteSpellsElement.ValueKind == JsonValueKind.True;
     var progressiveScaling =
         placementDocument.RootElement.TryGetProperty("config", out configRoot) &&
         configRoot.TryGetProperty("enemyScaling", out var scalingElement) &&
@@ -1791,6 +1795,7 @@ static PatchReport PatchEnemies(
         shopPlacements.Count > 0 ||
         itemAssignments.Count > 0 ||
         removeEquipmentRequirements ||
+        infiniteSpells ||
         guaranteedEnemyDrops ||
         progressiveScaling
         ? PatchGameParam(
@@ -1806,6 +1811,7 @@ static PatchReport PatchEnemies(
             shopPlacements,
             itemAssignments,
             removeEquipmentRequirements,
+            infiniteSpells,
             guaranteedEnemyDrops,
             progressiveScaling)
         : null;
@@ -4447,6 +4453,7 @@ static GameParamPatchResult? PatchGameParam(
     List<RowPlacement> shopPlacements,
     List<ItemAssignment> itemAssignments,
     bool removeEquipmentRequirements,
+    bool infiniteSpells,
     bool guaranteedEnemyDrops,
     bool progressiveScaling)
 {
@@ -4461,6 +4468,7 @@ static GameParamPatchResult? PatchGameParam(
         shopPlacements.Count == 0 &&
         itemAssignments.Count == 0 &&
         !removeEquipmentRequirements &&
+        !infiniteSpells &&
         !guaranteedEnemyDrops &&
         !progressiveScaling)
         return null;
@@ -4501,6 +4509,20 @@ static GameParamPatchResult? PatchGameParam(
             foreach (var field in requirementFields)
                 SetCell(row, field, 0);
         weaponFile.Bytes = weaponParam.Write();
+    }
+    var magicFile = binder.Files.Single(file =>
+        file.Name.EndsWith("Magic.param", StringComparison.OrdinalIgnoreCase));
+    var magicParam = PARAM.Read(magicFile.Bytes);
+    ApplyCompatibleParamdef(magicParam, paramdefs);
+    var infiniteSpellRowIds = infiniteSpells
+        ? magicParam.Rows.Where(row => GetCellInt(row, "maxQuantity") > 0)
+            .Select(row => row.ID).ToHashSet()
+        : new HashSet<int>();
+    if (infiniteSpells)
+    {
+        foreach (var row in magicParam.Rows.Where(row => infiniteSpellRowIds.Contains(row.ID)))
+            SetCell(row, "maxQuantity", -1);
+        magicFile.Bytes = magicParam.Write();
     }
     var charaParam = PARAM.Read(charaFile.Bytes);
     var itemLotParam = PARAM.Read(itemLotFile.Bytes);
@@ -4929,6 +4951,17 @@ static GameParamPatchResult? PatchGameParam(
         file.Name.EndsWith("NpcThinkParam.param", StringComparison.OrdinalIgnoreCase));
     var verifiedSpEffectFile = verification.Files.Single(file =>
         file.Name.EndsWith("SpEffectParam.param", StringComparison.OrdinalIgnoreCase));
+    if (infiniteSpells)
+    {
+        var verifiedMagicFile = verification.Files.Single(file =>
+            file.Name.EndsWith("Magic.param", StringComparison.OrdinalIgnoreCase));
+        var verifiedMagic = PARAM.Read(verifiedMagicFile.Bytes);
+        ApplyCompatibleParamdef(verifiedMagic, paramdefs);
+        if (verifiedMagic.Rows.Count != magicParam.Rows.Count)
+            throw new InvalidDataException("Invalid magic PARAM round-trip.");
+        foreach (var row in verifiedMagic.Rows.Where(row => infiniteSpellRowIds.Contains(row.ID)))
+            AssertCell(row, "maxQuantity", -1);
+    }
     if (removeEquipmentRequirements)
     {
         var verifiedWeaponFile = verification.Files.Single(file =>
