@@ -1277,6 +1277,15 @@ function shuffledPortableBosses(rng, archetypeKeys, archetypes) {
         // Asylum Demon floor. Gravity makes it continue into the lower Stray
         // Demon arena, so keep it out of this one destination.
         !(targetKey === "c2232:223200" && replacementModel === "c3230") &&
+        // Smough's arena controls the actor across a phase transition. The
+        // Butterfly's forced landing can place it beneath that arena's floor;
+        // keep this pair out while retaining the Butterfly in all other
+        // eligible encounters, including Ornstein's slot.
+        !(targetModel === "c2360" && replacementModel === "c3230") &&
+        // Phase-two Ornstein inherits phase one's assignment below. Do not
+        // consume the sole Butterfly assignment on the discarded phase-two
+        // permutation, or it can disappear from the generated seed.
+        !(targetModel === "c5271" && replacementModel === "c3230") &&
         // Ceaseless Discharge's retreat/navigation logic walks into the
         // Taurus tower walls on the narrow Undead Burg bridge.
         !(targetModel === "c2250" && replacementModel === "c5250")

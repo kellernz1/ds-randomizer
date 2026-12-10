@@ -1505,6 +1505,17 @@ test("Deprived can stay vanilla while other classes are randomized", async () =>
   assert.ok(unprotected.placements.startingClasses.some((entry) => entry.slot === "deprived" && entry.randomizeStats && entry.randomizeEquipment));
 });
 
+test("Butterfly remains in the boss pool but never occupies either Smough phase", async () => {
+  const gameCatalog = await catalog();
+  for (let seed = 0; seed < 8; seed += 1) {
+    const result = generate({ ...defaultConfig, seed: `butterfly-smough-${seed}` }, { gameCatalog });
+    const smough = result.placements.bosses.filter((entry) => entry.modelName === "c2360");
+    assert.ok(smough.length >= 2);
+    assert.ok(smough.every((entry) => entry.targetModelName !== "c3230"));
+    assert.ok(result.placements.bosses.some((entry) => entry.targetModelName === "c3230"));
+  }
+});
+
 test("starting gifts exchange items with world locations", async () => {
   const gameCatalog = await catalog();
   const config = { ...defaultConfig, seed: "starting-gift-regression", randomizeStartingGifts: true };
