@@ -27,6 +27,7 @@ const sharedKeys = Object.freeze([
   "balancedEarlyLoot",
   "randomizeStartingClass",
   "randomizeStartingEquipment",
+  "removeEquipmentRequirements",
   "preserveDeprived",
   "fashionSouls",
   "randomizeGifts",

@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.39";
+const string RandomizerVersion = "0.6.40";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -1110,6 +1110,10 @@ static PatchReport PatchEnemies(
         configRoot.TryGetProperty(
             "guaranteedEnemyDrops", out var guaranteedDropsElement) &&
         guaranteedDropsElement.ValueKind == JsonValueKind.True;
+    var removeEquipmentRequirements =
+        placementDocument.RootElement.TryGetProperty("config", out configRoot) &&
+        configRoot.TryGetProperty("removeEquipmentRequirements", out var removeRequirementsElement) &&
+        removeRequirementsElement.ValueKind == JsonValueKind.True;
     var progressiveScaling =
         placementDocument.RootElement.TryGetProperty("config", out configRoot) &&
         configRoot.TryGetProperty("enemyScaling", out var scalingElement) &&
@@ -1786,6 +1790,7 @@ static PatchReport PatchEnemies(
         worldItemPlacements.Count > 0 ||
         shopPlacements.Count > 0 ||
         itemAssignments.Count > 0 ||
+        removeEquipmentRequirements ||
         guaranteedEnemyDrops ||
         progressiveScaling
         ? PatchGameParam(
@@ -1800,6 +1805,7 @@ static PatchReport PatchEnemies(
             worldItemPlacements,
             shopPlacements,
             itemAssignments,
+            removeEquipmentRequirements,
             guaranteedEnemyDrops,
             progressiveScaling)
         : null;
@@ -4440,6 +4446,7 @@ static GameParamPatchResult? PatchGameParam(
     List<RowPlacement> worldItemPlacements,
     List<RowPlacement> shopPlacements,
     List<ItemAssignment> itemAssignments,
+    bool removeEquipmentRequirements,
     bool guaranteedEnemyDrops,
     bool progressiveScaling)
 {
@@ -4453,6 +4460,7 @@ static GameParamPatchResult? PatchGameParam(
         worldItemPlacements.Count == 0 &&
         shopPlacements.Count == 0 &&
         itemAssignments.Count == 0 &&
+        !removeEquipmentRequirements &&
         !guaranteedEnemyDrops &&
         !progressiveScaling)
         return null;
@@ -4482,6 +4490,18 @@ static GameParamPatchResult? PatchGameParam(
         file.Name.EndsWith("NpcThinkParam.param", StringComparison.OrdinalIgnoreCase));
     var spEffectFile = binder.Files.Single(file =>
         file.Name.EndsWith("SpEffectParam.param", StringComparison.OrdinalIgnoreCase));
+    var weaponFile = binder.Files.Single(file =>
+        file.Name.EndsWith("EquipParamWeapon.param", StringComparison.OrdinalIgnoreCase));
+    var weaponParam = PARAM.Read(weaponFile.Bytes);
+    ApplyCompatibleParamdef(weaponParam, paramdefs);
+    var requirementFields = new[] { "properStrength", "properAgility", "properMagic", "properFaith" };
+    if (removeEquipmentRequirements)
+    {
+        foreach (var row in weaponParam.Rows)
+            foreach (var field in requirementFields)
+                SetCell(row, field, 0);
+        weaponFile.Bytes = weaponParam.Write();
+    }
     var charaParam = PARAM.Read(charaFile.Bytes);
     var itemLotParam = PARAM.Read(itemLotFile.Bytes);
     var shopParam = PARAM.Read(shopFile.Bytes);
@@ -4909,6 +4929,18 @@ static GameParamPatchResult? PatchGameParam(
         file.Name.EndsWith("NpcThinkParam.param", StringComparison.OrdinalIgnoreCase));
     var verifiedSpEffectFile = verification.Files.Single(file =>
         file.Name.EndsWith("SpEffectParam.param", StringComparison.OrdinalIgnoreCase));
+    if (removeEquipmentRequirements)
+    {
+        var verifiedWeaponFile = verification.Files.Single(file =>
+            file.Name.EndsWith("EquipParamWeapon.param", StringComparison.OrdinalIgnoreCase));
+        var verifiedWeapons = PARAM.Read(verifiedWeaponFile.Bytes);
+        ApplyCompatibleParamdef(verifiedWeapons, paramdefs);
+        if (verifiedWeapons.Rows.Count != weaponParam.Rows.Count)
+            throw new InvalidDataException("Invalid weapon PARAM round-trip.");
+        foreach (var row in verifiedWeapons.Rows)
+            foreach (var field in requirementFields)
+                AssertCell(row, field, 0);
+    }
     var verifiedChara = PARAM.Read(verifiedCharaFile.Bytes);
     var verifiedLots = PARAM.Read(verifiedLotFile.Bytes);
     var verifiedShops = PARAM.Read(verifiedShopFile.Bytes);
