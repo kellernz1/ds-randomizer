@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.42";
+const string RandomizerVersion = "0.6.43";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -1488,6 +1488,26 @@ static PatchReport PatchEnemies(
         }
 
         var msb = MSB1.Read(sourcePath);
+        if (mapGroup.Any(placement =>
+                placement.SlotId == "m18_01_00_00:c2232_0000" &&
+                placement.TargetModelName == "c5320"))
+        {
+            // Both points are on the upper arena floor, near opposite ends.
+            foreach (var (id, z, rotation) in new[]
+                     { (1812980, -15.0f, 180.0f), (1812981, -32.0f, 0.0f) })
+            {
+                if (msb.Regions.GetEntries().Any(region => region.EntityID == id))
+                    throw new InvalidDataException($"Asylum teleport region {id} is already in use.");
+                msb.Regions.Add(new MSB1.Region
+                {
+                    Name = $"Randomizer_Gwyndolin_{id}",
+                    EntityID = id,
+                    Shape = new MSB.Shape.Point(),
+                    Position = new System.Numerics.Vector3(3.1f, 197.61f, z),
+                    Rotation = new System.Numerics.Vector3(0, rotation, 0),
+                });
+            }
+        }
         foreach (var placement in mapGroup.Where(entry => entry.ChestMimic))
         {
             var chestName = placement.SlotId[(placement.SlotId.IndexOf(':') + 1)..];
@@ -1675,6 +1695,18 @@ static PatchReport PatchEnemies(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         msb.Write(outputPath);
         var verification = MSB1.Read(outputPath);
+        if (mapGroup.Any(placement =>
+                placement.SlotId == "m18_01_00_00:c2232_0000" &&
+                placement.TargetModelName == "c5320"))
+        {
+            foreach (var (id, z) in new[] { (1812980, -15.0f), (1812981, -32.0f) })
+            {
+                var region = verification.Regions.GetEntries().SingleOrDefault(value => value.EntityID == id);
+                if (region == null || region.Position.X != 3.1f ||
+                    region.Position.Y != 197.61f || region.Position.Z != z)
+                    throw new InvalidDataException($"Gwyndolin teleport region {id} did not persist.");
+            }
+        }
         if (verification.Parts.Enemies.Count != msb.Parts.Enemies.Count ||
             verification.Parts.DummyEnemies.Count != msb.Parts.DummyEnemies.Count)
             throw new InvalidDataException($"Invalid round-trip for map {mapGroup.Key}.");
@@ -2689,7 +2721,10 @@ static List<PatchedFile> PatchBossNames(
             visiblePriscillaMapPlacements.Count +
             disabledMapPlacements.Count +
             forceCombatMapPlacements.Count +
-            (protectQuelaagFireKeeper ? 1 : 0);
+            (protectQuelaagFireKeeper ? 1 : 0) +
+            (mapId == "m18_01_00_00" && mapGroup.Any(placement =>
+                placement.SlotId == "m18_01_00_00:c2232_0000" &&
+                placement.TargetModelName == "c5320") ? 1 : 0);
         var mapNumber = int.Parse(mapId.Substring(1, 2));
         var preferredCustomEventId =
             10_000_000 + mapNumber * 100_000 + 19_900;
@@ -2713,6 +2748,16 @@ static List<PatchedFile> PatchBossNames(
                 placement => placement.ActivationWarpRegionId!.Value);
         bool IsDeferredWarpInstruction(EMEVD.Instruction instruction)
         {
+            if (mapId == "m18_01_00_00" &&
+                mapGroup.Any(placement => placement.SlotId == "m18_01_00_00:c2232_0000" &&
+                    placement.TargetModelName == "c5320") &&
+                instruction.Bank == 2004 && instruction.ArgData.Length >= 8 &&
+                BitConverter.ToInt32(instruction.ArgData, 0) == 1810800 &&
+                ((instruction.ID == 41 && instruction.ArgData.Length >= 12 &&
+                  BitConverter.ToInt32(instruction.ArgData, 8) is 1812980 or 1812981) ||
+                 (instruction.ID == 13 &&
+                  BitConverter.ToInt32(instruction.ArgData, 4) is 1812980 or 1812981)))
+                return true;
             if (instruction.Bank != 2004 ||
                 instruction.ArgData.Length < 8 ||
                 !deferredWarpRegionsByEntity.TryGetValue(
@@ -3319,6 +3364,38 @@ static List<PatchedFile> PatchBossNames(
                 }
                 RegisterCustomEvent(combatEvent);
             }
+            var asylumGwyndolin = mapGroup.FirstOrDefault(placement =>
+                placement.SlotId == "m18_01_00_00:c2232_0000" &&
+                placement.TargetModelName == "c5320");
+            if (asylumGwyndolin != null)
+            {
+                var teleport = new EMEVD.Event(nextCustomEventId++,
+                    EMEVD.Event.RestBehaviorType.Restart);
+                foreach (var region in new[] { 1812980, 1812981 })
+                {
+                    // Vanilla Gwyndolin's event 11510450 waits for TAE 600
+                    // to begin and finish before resolving its teleport.
+                    foreach (var state in new[] { 0, 1 })
+                    {
+                        var args = new byte[16];
+                        BitConverter.GetBytes(asylumGwyndolin.EntityId).CopyTo(args, 4);
+                        BitConverter.GetBytes(600).CopyTo(args, 8);
+                        BitConverter.GetBytes(state).CopyTo(args, 12);
+                        teleport.Instructions.Add(new EMEVD.Instruction(4, 8, args));
+                    }
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 41,
+                        new object[] { asylumGwyndolin.EntityId, 1, region, -1 }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 13,
+                        new object[] { asylumGwyndolin.EntityId, region }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 5,
+                        new object[] { asylumGwyndolin.EntityId, 1 }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 1,
+                        new object[] { asylumGwyndolin.EntityId, 1 }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 20,
+                        new object[] { asylumGwyndolin.EntityId }));
+                }
+                RegisterCustomEvent(teleport);
+            }
             if (protectQuelaagFireKeeper)
             {
                 const int fireKeeperEntityId = 1400700;
@@ -3448,6 +3525,20 @@ static List<PatchedFile> PatchBossNames(
                         2004,
                         20,
                         new object[] { entityId }));
+                if (mapId == "m14_00_00_00" && entityId == 1400800 &&
+                    mapGroup.Any(placement => placement.EntityId == entityId &&
+                        placement.TargetModelName is "c2230" or "c2231" or "c2232"))
+                {
+                    InsertEventInstruction(entry, index + 3,
+                        new EMEVD.Instruction(1001, 0, new object[] { 1.0f }));
+                    InsertEventInstruction(entry, index + 4,
+                        ClearSpecialStandbyInstruction(entityId));
+                    InsertEventInstruction(entry, index + 5,
+                        new EMEVD.Instruction(2004, 1, new object[] { entityId, 1 }));
+                    InsertEventInstruction(entry, index + 6,
+                        new EMEVD.Instruction(2004, 20, new object[] { entityId }));
+                    changed += 4;
+                }
                 index += 2;
                 changed++;
             }
@@ -3461,6 +3552,43 @@ static List<PatchedFile> PatchBossNames(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         emevd.Write(outputPath);
         var verification = EMEVD.Read(outputPath);
+        if (mapId == "m14_00_00_00" && mapGroup.Any(placement =>
+                placement.EntityId == 1400800 &&
+                placement.TargetModelName is "c2230" or "c2231" or "c2232"))
+        {
+            var hasRetry = verification.Events.Any(entry =>
+                entry.Instructions.Select((instruction, index) => (instruction, index)).Any(pair =>
+                    pair.instruction.Bank == 2003 && pair.instruction.ID == 11 &&
+                    pair.instruction.ArgData.Length == 12 &&
+                    BitConverter.ToInt32(pair.instruction.ArgData, 4) == 1400800 &&
+                    pair.index + 6 < entry.Instructions.Count &&
+                    entry.Instructions[pair.index + 3].Bank == 1001 &&
+                    entry.Instructions[pair.index + 4].Bank == 2004 &&
+                    entry.Instructions[pair.index + 4].ID == 9 &&
+                    entry.Instructions[pair.index + 5].Bank == 2004 &&
+                    entry.Instructions[pair.index + 5].ID == 1 &&
+                    entry.Instructions[pair.index + 6].Bank == 2004 &&
+                    entry.Instructions[pair.index + 6].ID == 20));
+            if (!hasRetry)
+                throw new InvalidDataException("Quelaag arena Asylum Demon combat retry did not persist.");
+        }
+        if (mapId == "m18_01_00_00" && mapGroup.Any(placement =>
+                placement.SlotId == "m18_01_00_00:c2232_0000" &&
+                placement.TargetModelName == "c5320"))
+        {
+            var teleport = verification.Events.SingleOrDefault(entry =>
+                entry.Instructions.Count == 14 &&
+                new[] { 1812980, 1812981 }.All(region =>
+                    entry.Instructions.Any(instruction => instruction.Bank == 2004 &&
+                        instruction.ID == 41 && instruction.ArgData.Length >= 12 &&
+                        BitConverter.ToInt32(instruction.ArgData, 0) == 1810800 &&
+                        BitConverter.ToInt32(instruction.ArgData, 8) == region)));
+            if (teleport == null || teleport.RestBehavior != EMEVD.Event.RestBehaviorType.Restart ||
+                !verification.Events.Single(entry => entry.ID == 0).Instructions.Any(instruction =>
+                    instruction.Bank == 2000 && instruction.ID == 0 && instruction.ArgData.Length >= 8 &&
+                    BitConverter.ToInt32(instruction.ArgData, 4) == teleport.ID))
+                throw new InvalidDataException("Asylum Gwyndolin teleport event did not persist.");
+        }
         if (patchAsylumIntro)
         {
             var intro = verification.Events.Single(entry => entry.ID == 11810310);

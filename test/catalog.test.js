@@ -1505,6 +1505,20 @@ test("Deprived can stay vanilla while other classes are randomized", async () =>
   assert.ok(unprotected.placements.startingClasses.some((entry) => entry.slot === "deprived" && entry.randomizeStats && entry.randomizeEquipment));
 });
 
+test("Gwyndolin remains eligible for Asylum and Asylum Demon for Quelaag", async () => {
+  const gameCatalog = await catalog();
+  const asylum = generate({ ...defaultConfig, seed: "arena-15" }, { gameCatalog });
+  const quelaag = generate({ ...defaultConfig, seed: "arena-10" }, { gameCatalog });
+  const gwyndolin = asylum.placements.bosses.find((entry) =>
+    entry.slot === "m18_01_00_00:c2232_0000");
+  const asylumDemon = quelaag.placements.bosses.find((entry) =>
+    entry.slot === "m14_00_00_00:c5280_0000");
+  assert.equal(gwyndolin.targetModelName, "c5320");
+  assert.equal(gwyndolin.combatRegionId, 1812996);
+  assert.equal(asylumDemon.targetModelName, "c2232");
+  assert.equal(asylumDemon.forceCombatActivation, true);
+});
+
 test("Butterfly remains in the boss pool but never occupies either Smough phase", async () => {
   const gameCatalog = await catalog();
   for (let seed = 0; seed < 8; seed += 1) {

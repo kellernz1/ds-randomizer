@@ -111,6 +111,9 @@ files; source hashes prevent applying it to a different installation state.
   Super Smough are distinct portable boss sources and destinations
 - Pinwheel and Gwyndolin remain in the boss permutation as both destinations
   and replacement sources
+- Gwyndolin in the first Asylum encounter uses two custom teleport regions at
+  opposite ends of the upper arena, triggered by its native teleport animation.
+  The Asylum Demon in Quelaag's arena receives a post-intro AI activation retry.
 - Moonlight Butterfly remains eligible for Sif and Nito arenas. Its spawn is
   raised 1.5 units for the landing animation to settle onto those uneven floors
 - Ornstein and Smough phase-two entities use the same randomized boss as their
