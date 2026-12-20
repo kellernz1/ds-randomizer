@@ -3323,10 +3323,12 @@ static List<PatchedFile> PatchBossNames(
                     // even with the awake ThinkParam. Animation 3001 is the
                     // vanilla attacked wake-up transition and releases the
                     // model into its normal combat animation graph.
+                    // A mimic that is already standing may not play that
+                    // transition; waiting for it can block AI activation.
                     combatEvent.Instructions.Add(ForceAnimationInstruction(
                         placement.EntityId,
                         3001,
-                        true));
+                        false));
                 }
                 combatEvent.Instructions.Add(ClearSpecialStandbyInstruction(
                     placement.EntityId));
@@ -4131,7 +4133,8 @@ static List<PatchedFile> PatchBossNames(
                       combatEvent.Instructions[1].Bank != 2003 ||
                       combatEvent.Instructions[1].ID != 18 ||
                       BitConverter.ToInt32(
-                          combatEvent.Instructions[1].ArgData, 4) != 3001)) ||
+                          combatEvent.Instructions[1].ArgData, 4) != 3001 ||
+                      combatEvent.Instructions[1].ArgData[9] != 0)) ||
                     combatEvent.Instructions[mimicOffset].Bank != 2004 ||
                     combatEvent.Instructions[mimicOffset].ID != 9 ||
                     BitConverter.ToInt32(
