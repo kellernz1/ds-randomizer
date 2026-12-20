@@ -18,6 +18,18 @@ const enemyStream = (config, name) =>
   createStream(config.enemySeed || config.seed, name, EXISTING_STREAM_VERSION);
 const isEnemyBanned = (config, modelName) =>
   config.bannedEnemyModels.includes(String(modelName).toLowerCase());
+// Retail NpcParam rows with drawType 2 and SpEffect 7100. Keep their slots
+// as well as their archetypes out of the normal permutation when requested.
+const gravelordNpcIds = new Set([
+  120104, 206003, 206004, 206005, 224002, 227002, 228002, 237003, 238002, 239003,
+  241005, 241006, 250032, 250033, 250053, 252001, 254013, 254014, 255043, 255044,
+  256003, 256004, 256013, 256014, 257002, 257012, 257022, 266001, 269004, 270002,
+  271002, 279060, 279061, 279062, 279063, 281001, 281101, 284003, 284004, 287001,
+  287011, 290013, 290014, 291015, 293002, 293003, 295001, 324001, 333003,
+  412001, 413004, 413014, 415001, 416001, 418001,
+  ...Array.from({ length: 15 }, (_, index) => 349050 + index),
+  ...Array.from({ length: 15 }, (_, index) => 349200 + index),
+]);
 const lordSoulGoodsIds = new Set([2500, 2501, 2502, 2503]);
 const isLordSoulEntry = (entry) =>
   entry.category === 0x40000000 && lordSoulGoodsIds.has(Number(entry.itemId));
@@ -56,6 +68,10 @@ const internalHelperModels = new Set([
   // Invisible Mass of Souls wisps are moved only by their explicit linked
   // group; standalone variants must never occupy an ordinary enemy slot.
   "c3501",
+  // Egg-burdened hollows release several c3220 larvae at the same position.
+  // These event-linked children must remain larvae rather than turning each
+  // harmless parent into a cluster of unrelated hostile full-sized enemies.
+  "c3220",
 ]);
 const MAX_ENEMY_MODELS_PER_MAP = 30;
 const staticBridgeDragonSpawn = Object.freeze({
@@ -166,6 +182,11 @@ const additionalPassiveSlots = new Set([
   // The second Black Knight in the Kiln should observe the destination's
   // non-hostile opening behavior regardless of which enemy replaces it.
   "m18_00_00_00:c2790_0002",
+  // The three non-hostile Hollows in the Sunlight Altar side room below
+  // Hellkite's bridge use the passive 250006 AI in the retail map.
+  "m10_01_00_00:c2500_0034",
+  "m10_01_00_00:c2500_0038",
+  "m10_01_00_00:c2500_0039",
 ]);
 const parishBonfirePassiveSlots = new Set([
   // The Titanite Demon chamber is directly below the Undead Parish bonfire.
@@ -179,8 +200,10 @@ const deferredBossActivationRegions = new Map([
   // The regions used by the vanilla battle events are beyond the fog gate and
   // below the collapsing Asylum floor respectively. Waiting on the event ID
   // itself is too late and can also expose the character for one load frame.
-  // Taurus replacements begin on the bridge itself and must already be
-  // visible on entry; the original combat region is near the far fog gate.
+  // Retail region 1012896 is the boss battle-start volume immediately after
+  // the entrance fog (x=50); 1012700 is instead near the far tower (x=0).
+  // Hide and pause the replacement until the player enters the arena.
+  ["m10_01_00_00:c2250_0000", { enter: 1012896 }],
   // The Butterfly is staged outside its bridge and the vanilla encounter
   // event does not reliably wake grounded replacement bosses. Activate them
   // only after the player crosses into the arena.
@@ -564,9 +587,16 @@ function buildDragonPlan(config, catalog) {
             : {
                 compatibility: "dragon-only-group-permutation",
                 linkedDragonGroup: target.id,
-                ...(forceCombatActivationModels.has(sourceBody.modelName) &&
-                targetBody.entityId >= 0
-                  ? { forceCombatActivation: true }
+                ...(forceCombatActivationModels.has(sourceBody.modelName)
+                  ? {
+                      // Some dragon slots have no event entity ID. Give the
+                      // replacement one so its combat activation event can
+                      // also wake portable Titanite Demons in those slots.
+                      ...(targetBody.entityId < 0
+                        ? { entityId: 9_850_000 + index }
+                        : {}),
+                      forceCombatActivation: true,
+                    }
                   : {}),
               };
       if (
@@ -1061,6 +1091,7 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
       !bossSlotIds.has(slot.id) &&
       !dragonPlan.reservedSlotIds.has(slot.id) &&
       !massOfSoulsPlan.reservedSlotIds.has(slot.id) &&
+      !(config.excludeGravelordEnemies && gravelordNpcIds.has(slot.npcParamId)) &&
       !asylumStateManagedSlots.has(slot.id) &&
       slot.teamType === 0 &&
       slot.modelName !== "c0000" &&
@@ -1175,6 +1206,7 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
     const passiveUntilAttacked =
       asylumPassiveSlots.has(slot.id) ||
       newLondoPassiveSlots.has(slot.id) ||
+      slot.modelName === "c3210" ||
       additionalPassiveSlots.has(slot.id);
     const replacementThinkParamId =
       activeReplacementThinkParams.get(replacement.modelName) ??
@@ -1235,6 +1267,7 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
             // initial PARAM team prevents AI from targeting the player before
             // the map constructor has started that event.
             initialTeamType: 2,
+            ...(slot.modelName === "c3210" ? { holdAiUntilAttacked: true } : {}),
           }
         : {}),
       compatibility: passiveUntilAttacked
@@ -1242,6 +1275,8 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
           ? "passive-asylum-source-ai-permutation"
           : newLondoPassiveSlots.has(slot.id)
             ? "passive-new-londo-entrance-permutation"
+            : slot.modelName === "c3210"
+              ? "passive-egg-carrier-permutation"
             : "passive-until-attacked-permutation"
         : groundedGhostSpawn
           ? "grounded-new-londo-ghost-slot-permutation"
@@ -1632,6 +1667,9 @@ function isUnsupportedCutItem(entry) {
 }
 
 function shopPurchaseLimit(entry) {
+  // Retail ShopLineupParam uses -1 for unlimited arrow/bolt stock. A finite
+  // 99 cap also prevents buying the game's normal maximum in one transaction.
+  if (entry.equipType === 0 && /(?:Arrow|Bolt)$/u.test(entry.name)) return -1;
   if (isBulkShopConsumable(entry)) return 99;
   if (isConsumableSoul(entry)) return 1;
   if (

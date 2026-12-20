@@ -174,6 +174,7 @@ test("real catalog produces deterministic enemies with visibly different models"
         "passive-new-londo-entrance-permutation",
         "passive-until-attacked-permutation",
         "passive-parish-bonfire-permutation",
+        "passive-egg-carrier-permutation",
         "active-darkroot-butterfly-path-permutation",
         "grounded-new-londo-ghost-slot-permutation",
         "dragon-only-group-permutation",
@@ -552,6 +553,7 @@ test("real catalog produces deterministic enemies with visibly different models"
           "passive-new-londo-entrance-permutation",
           "passive-until-attacked-permutation",
           "passive-parish-bonfire-permutation",
+          "passive-egg-carrier-permutation",
         ].includes(placement.compatibility),
       );
     } else {
@@ -1058,7 +1060,7 @@ test("real catalog produces real boss and world-item placements", async () => {
   const taurus = result.placements.bosses.find(
     (entry) => entry.slot === "m10_01_00_00:c2250_0000",
   );
-  assert.equal(taurus.activationRegionId, undefined);
+  assert.equal(taurus.activationRegionId, 1012896);
   assert.equal(taurus.forceCombatActivation, true);
   assert.deepEqual(
     [taurus.groundX, taurus.groundY, taurus.groundZ],
@@ -1494,6 +1496,30 @@ test("every class receives a primary weapon as its first pickup", async () => {
   assert.equal(foundTwoHandOnlyPrimary, true);
 });
 
+test("egg carriers remain passive and their larvae stay event-linked", async () => {
+  const gameCatalog = await catalog();
+  const result = generate({ ...defaultConfig, seed: "egg-carrier-behavior" }, { gameCatalog });
+  const larvae = new Set(gameCatalog.enemySlots.filter((entry) => entry.modelName === "c3220").map((entry) => entry.id));
+  assert.ok(larvae.size > 0);
+  assert.ok(result.placements.enemies.every((entry) => !larvae.has(entry.slot) && !larvae.has(entry.sourceSlot)));
+  const carriers = result.placements.enemies.filter((entry) => entry.modelName === "c3210");
+  assert.ok(carriers.length > 0);
+  assert.ok(carriers.every((entry) => entry.passiveUntilAttacked && entry.holdAiUntilAttacked && entry.initialTeamType === 2));
+});
+
+test("Gravelord enemies can remain outside the regular permutation", async () => {
+  const gameCatalog = await catalog();
+  const config = { ...defaultConfig, seed: "exclude-gravelord", excludeGravelordEnemies: true };
+  const result = generate(config, { gameCatalog });
+  const gravelordIds = new Set([120104, 206003, 206004, 206005, 238002, 239003, 250053, 290013, 290014, 293003, 415001, 416001, 418001]);
+  const slots = new Map(gameCatalog.enemySlots.map((entry) => [entry.id, entry]));
+  assert.ok(gameCatalog.enemySlots.some((entry) => gravelordIds.has(entry.npcParamId)));
+  assert.ok(result.placements.enemies.every((entry) =>
+    !gravelordIds.has(slots.get(entry.slot)?.npcParamId) &&
+    !gravelordIds.has(slots.get(entry.sourceSlot)?.npcParamId)));
+  assert.equal(result.placementHash, generate(config, { gameCatalog }).placementHash);
+});
+
 test("Deprived can stay vanilla while other classes are randomized", async () => {
   const gameCatalog = await catalog();
   const config = { ...defaultConfig, seed: "preserve-deprived", randomizeStartingClass: true, randomizeStartingEquipment: true, preserveDeprived: true };
@@ -1654,7 +1680,9 @@ test("world items, gifts, enemy drops, and shops share one deterministic pool", 
       const magic =
         entry.equipType === 4 ||
         /^(?:Sorcery|Pyromancy|Miracle):/u.test(entry.to);
-      const expected = isBulk(entry)
+      const expected = entry.equipType === 0 && /(?:Arrow|Bolt)$/u.test(entry.to)
+        ? -1
+        : isBulk(entry)
         ? 99
         : isConsumableSoul(entry)
           ? 1

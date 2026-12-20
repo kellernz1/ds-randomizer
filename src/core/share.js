@@ -12,6 +12,7 @@ export const SHARED_SEED_SCHEMA = 1;
 const sharedKeys = Object.freeze([
   "enemySeed",
   "bannedEnemyModels",
+  "excludeGravelordEnemies",
   "separateProgressionItems",
   "randomizeLordvessel",
   "randomizeLordSouls",

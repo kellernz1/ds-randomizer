@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.43";
+const string RandomizerVersion = "0.6.44";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -5164,7 +5164,7 @@ static GameParamPatchResult? PatchGameParam(
             AssertCell(row, "equipId", assignment.ItemId);
             AssertCell(row, "equipType", assignment.EquipType);
             AssertCell(row, "sellQuantity", assignment.ShopQuantity!.Value);
-            if (GetCellInt(row, "eventFlag", -1) < 0)
+            if (assignment.ShopQuantity != -1 && GetCellInt(row, "eventFlag", -1) < 0)
                 throw new InvalidDataException(
                     $"Shop row {assignment.RowId} has no stock event flag.");
         }
@@ -6112,7 +6112,9 @@ static Dictionary<int, int> ApplyItemAssignments(
             SetCell(
                 row,
                 "eventFlag",
-                existingStockFlag >= 0 ? existingStockFlag : StockFlagFor(row));
+                assignment.ShopQuantity == -1
+                    ? -1
+                    : existingStockFlag >= 0 ? existingStockFlag : StockFlagFor(row));
             AssertCell(row, "equipId", assignment.ItemId);
             AssertCell(row, "equipType", assignment.EquipType);
             AssertCell(row, "sellQuantity", assignment.ShopQuantity.Value);
