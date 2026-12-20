@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.45";
+const string RandomizerVersion = "0.6.46";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -2806,6 +2806,28 @@ static List<PatchedFile> PatchBossNames(
                 }
             }
         }
+        if (mapId == "m10_01_00_00" && staticBridgeMapPlacements.Count > 0)
+        {
+            // Vanilla Hellkite's event flag is persistent, but its original
+            // death sequence depends on flight animations that replacements
+            // cannot perform. Keep the vanilla event/flag and finish it only
+            // after the replacement dies, so it stays dead after resting.
+            var deathEvent = emevd.Events.Single(entry => entry.ID == 11010900);
+            var skipIfAlive = deathEvent.Instructions[0];
+            if (skipIfAlive.Bank != 1003 || skipIfAlive.ID != 1 ||
+                skipIfAlive.ArgData.Length != 8)
+                throw new InvalidDataException("Unexpected Hellkite death event layout.");
+            deathEvent.Instructions.Clear();
+            deathEvent.Parameters.Clear();
+            deathEvent.Instructions.Add(skipIfAlive);
+            foreach (var entity in new[] { 1010300, 1010301, 1010302 })
+                deathEvent.Instructions.Add(new EMEVD.Instruction(
+                    2004, 5, new object[] { entity, 0 }));
+            deathEvent.Instructions.Add(new EMEVD.Instruction(
+                1000, 4, Array.Empty<object>()));
+            deathEvent.Instructions.Add(IfDeadInstruction(0, 1010300));
+            changed++;
+        }
         if (generallyPatchedEntityIds.Count > 0)
         {
             foreach (var entry in emevd.Events)
@@ -3206,6 +3228,13 @@ static List<PatchedFile> PatchBossNames(
                 var staticEvent = new EMEVD.Event(
                     nextCustomEventId++,
                     EMEVD.Event.RestBehaviorType.End);
+                // Event 11010900 is the persistent vanilla Hellkite death
+                // flag. Do not re-enable a defeated replacement on load.
+                var skipDead = new byte[8];
+                skipDead[0] = (byte)(placement.AwardItemLotId.HasValue ? 11 : 9);
+                skipDead[1] = 1;
+                BitConverter.GetBytes(11010900).CopyTo(skipDead, 4);
+                staticEvent.Instructions.Add(new EMEVD.Instruction(1003, 1, skipDead));
                 staticEvent.Instructions.Add(new EMEVD.Instruction(
                     2004,
                     5,
@@ -3252,6 +3281,8 @@ static List<PatchedFile> PatchBossNames(
                         36,
                         new object[] { placement.AwardItemLotId.Value }));
                 }
+                staticEvent.Instructions.Add(new EMEVD.Instruction(
+                    1000, 4, Array.Empty<object>()));
                 RegisterCustomEvent(staticEvent);
             }
             foreach (var placement in visiblePriscillaMapPlacements
@@ -4012,26 +4043,29 @@ static List<PatchedFile> PatchBossNames(
                 var staticEvent = verification.Events.Single(entry =>
                     entry.ID == eventId);
                 var expectedInstructionCount =
-                    placement.AwardItemLotId.HasValue ? 11 : 9;
+                    placement.AwardItemLotId.HasValue ? 13 : 11;
                 if (staticEvent.Instructions.Count != expectedInstructionCount ||
-                    staticEvent.Instructions[0].Bank != 2004 ||
-                    staticEvent.Instructions[0].ID != 5 ||
+                    staticEvent.Instructions[0].Bank != 1003 ||
+                    staticEvent.Instructions[0].ID != 1 ||
+                    BitConverter.ToInt32(staticEvent.Instructions[0].ArgData, 4) != 11010900 ||
+                    staticEvent.Instructions[1].Bank != 2004 ||
+                    staticEvent.Instructions[1].ID != 5 ||
                     BitConverter.ToInt32(
-                        staticEvent.Instructions[0].ArgData, 4) != 1 ||
-                    staticEvent.Instructions[5].ID != 1 ||
+                        staticEvent.Instructions[1].ArgData, 4) != 1 ||
+                    staticEvent.Instructions[6].ID != 1 ||
                     BitConverter.ToInt32(
-                        staticEvent.Instructions[5].ArgData, 4) != 1 ||
-                    staticEvent.Instructions[6].Bank != 2004 ||
-                    staticEvent.Instructions[6].ID != 2 ||
+                        staticEvent.Instructions[6].ArgData, 4) != 1 ||
+                    staticEvent.Instructions[7].Bank != 2004 ||
+                    staticEvent.Instructions[7].ID != 2 ||
                     BitConverter.ToInt32(
-                        staticEvent.Instructions[6].ArgData, 4) != 6 ||
+                        staticEvent.Instructions[7].ArgData, 4) != 6 ||
                     (placement.AwardItemLotId.HasValue &&
-                     (staticEvent.Instructions[9].Bank != 4 ||
-                      staticEvent.Instructions[9].ID != 0 ||
-                      staticEvent.Instructions[10].Bank != 2003 ||
-                      staticEvent.Instructions[10].ID != 36 ||
+                     (staticEvent.Instructions[10].Bank != 4 ||
+                      staticEvent.Instructions[10].ID != 0 ||
+                      staticEvent.Instructions[11].Bank != 2003 ||
+                      staticEvent.Instructions[11].ID != 36 ||
                       BitConverter.ToInt32(
-                          staticEvent.Instructions[10].ArgData, 0) !=
+                          staticEvent.Instructions[11].ArgData, 0) !=
                           placement.AwardItemLotId.Value)) ||
                     !IsInitialized(eventId))
                 {
@@ -4039,6 +4073,12 @@ static List<PatchedFile> PatchBossNames(
                         $"Static bridge dragon event did not persist for " +
                         $"{placement.SlotId}.");
                 }
+                var deathEvent = verification.Events.Single(entry => entry.ID == 11010900);
+                if (deathEvent.Instructions.Count != 6 ||
+                    deathEvent.Instructions[5].Bank != 4 ||
+                    deathEvent.Instructions[5].ID != 0 ||
+                    BitConverter.ToInt32(deathEvent.Instructions[5].ArgData, 4) != placement.EntityId)
+                    throw new InvalidDataException("Hellkite death persistence event did not persist.");
             }
             foreach (var placement in visiblePriscillaMapPlacements
                          .OrderBy(placement => placement.EntityId))
