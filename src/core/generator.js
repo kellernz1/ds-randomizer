@@ -1143,6 +1143,18 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
     MAX_ENEMY_MODELS_PER_MAP,
     fixedModelsByMap,
   );
+  // Compare each replacement with the normal enemies from its native map.
+  // This avoids interpreting a late-game area's raw HP as an early-game HP
+  // value, while keeping naturally tougher enemies tougher after scaling.
+  const nativeHpByMap = new Map();
+  for (const entry of slots) {
+    if (!nativeHpByMap.has(entry.mapId)) nativeHpByMap.set(entry.mapId, []);
+    nativeHpByMap.get(entry.mapId).push(entry.baseHp);
+  }
+  const nativeMedianHp = new Map([...nativeHpByMap].map(([map, values]) => {
+    values.sort((a, b) => a - b);
+    return [map, values[Math.floor(values.length / 2)]];
+  }));
   const assignment = new Map(
     slots.map((target, index) => [target.id, shuffledSources[index]]),
   );
@@ -1237,6 +1249,12 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
         : slot.entityId;
     return enemyPlacement(config, slot, replacement, 9_100_000 + index, {
       entityId: assignedEntityId,
+      ...(config.enemyScaling === "area" && changed
+        ? {
+            nativeHealthFactor: Math.max(0.5, Math.min(2,
+              Math.sqrt(replacement.baseHp / nativeMedianHp.get(replacement.mapId)))),
+          }
+        : {}),
       ...(cloneThinkParam
         ? {
             baseThinkParamId: replacementThinkParamId,
@@ -3052,7 +3070,7 @@ export function generate(inputConfig, { gameCatalog = null } = {}) {
             config.enemyScaling === "progressive"
               ? "Progressive scaling adds +10% max HP and outgoing damage per Bell, Lordvessel, and Lord Soul obtained."
               : config.enemyScaling === "area"
-                ? "Area scaling inherits destination combat stats and replaces hidden level multipliers from the selected enemy."
+                ? "Area scaling uses destination combat stats while retaining a bounded share of each regular enemy's native health and physical damage-type defenses."
                 : "Vanilla scaling keeps each enemy's original combat stats.",
             "Bosses use a safe permutation and are grounded at their destination encounter; dragons only exchange complete linked dragon groups.",
             config.mimicChance > 0

@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.44";
+const string RandomizerVersion = "0.6.45";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -1225,6 +1225,10 @@ static PatchReport PatchEnemies(
                     scaling.ValueKind == JsonValueKind.String
                         ? scaling.GetString() ?? "vanilla"
                         : "vanilla",
+                element.TryGetProperty("nativeHealthFactor", out var nativeHealthFactor) &&
+                    nativeHealthFactor.ValueKind == JsonValueKind.Number
+                        ? nativeHealthFactor.GetSingle()
+                        : null,
                 element.TryGetProperty("activationRegionId", out var activation) &&
                     activation.ValueKind == JsonValueKind.Number
                         ? activation.GetInt32()
@@ -5177,7 +5181,7 @@ static GameParamPatchResult? PatchGameParam(
         var target = verifiedNpcs.Rows.Single(row => row.ID == placement.TargetNpcParamId);
         if (!placement.Scaling.Equals("vanilla", StringComparison.Ordinal))
         {
-            AssertCell(scaled, "hp", GetCellInt(source, "hp"));
+            AssertCell(scaled, "hp", GetAreaScaledHp(placement, source));
             foreach (var cell in scaled.Cells.Where(cell =>
                          cell.Def.InternalName.StartsWith(
                              "spEffectID", StringComparison.Ordinal) &&
@@ -5316,6 +5320,14 @@ static void AddProgressiveSpEffectRows(PARAM spEffectParam)
     spEffectParam.Rows.Sort((left, right) => left.ID.CompareTo(right.ID));
 }
 
+static int GetAreaScaledHp(PatchPlacement placement, PARAM.Row areaRow) =>
+    placement.NativeHealthFactor.HasValue
+        ? (int)Math.Clamp(
+            Math.Round(GetCellInt(areaRow, "hp") *
+                Math.Clamp(placement.NativeHealthFactor.Value, 0.5f, 2.0f)),
+            1, int.MaxValue)
+        : GetCellInt(areaRow, "hp");
+
 static void AddScaledNpcRows(PARAM npcParam, List<PatchPlacement> placements)
 {
     if (placements.Count == 0)
@@ -5368,6 +5380,21 @@ static void AddScaledNpcRows(PARAM npcParam, List<PatchPlacement> placements)
                   !IsNpcAreaScalingSpEffectField(name));
             CopyCells(RowCells(source), scaled, InheritCombatField);
             AssertCells(RowCells(source), scaled, InheritCombatField);
+            if (placement.NativeHealthFactor.HasValue)
+            {
+                SetCell(scaled, "hp", GetAreaScaledHp(placement, source));
+                // Preserve relative resistance to each physical damage type
+                // without importing the source area's absolute defenses.
+                var nativePhysical = GetCellInt(target, "def_phys");
+                if (nativePhysical > 0)
+                    foreach (var field in new[] { "def_slash", "def_blow", "def_thrust" })
+                    {
+                        var ratio = Math.Clamp(
+                            (double)GetCellInt(target, field) / nativePhysical, 0.5, 2.0);
+                        SetCell(scaled, field, (int)Math.Clamp(
+                            Math.Round(GetCellInt(source, field) * ratio), 0, ushort.MaxValue));
+                    }
+            }
         }
         if (HasEarlyBossPoiseOverride(placement))
         {
@@ -6557,6 +6584,7 @@ record PatchPlacement(
     bool MakeTangible,
     bool PreventInvisibility,
     string Scaling,
+    float? NativeHealthFactor,
     int? ActivationRegionId,
     int? ActivationWarpRegionId,
     int? CombatRegionId,

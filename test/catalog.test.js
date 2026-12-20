@@ -105,6 +105,12 @@ test("real catalog produces deterministic enemies with visibly different models"
   assert.equal(first.placementHash, second.placementHash);
   assertNoCustomThinkParamConflicts(first);
   assert.ok(first.placements.enemies.some((placement) => placement.changed));
+  const healthFactors = first.placements.enemies
+    .map((placement) => placement.nativeHealthFactor)
+    .filter((factor) => factor !== undefined);
+  assert.ok(healthFactors.some((factor) => factor < 0.9));
+  assert.ok(healthFactors.some((factor) => factor > 1.1));
+  assert.ok(healthFactors.every((factor) => factor >= 0.5 && factor <= 2));
   assert.ok(first.placements.enemies.length > 1_500);
   assert.ok(
     first.placements.enemies.filter((placement) => placement.entityId >= 0).length >
