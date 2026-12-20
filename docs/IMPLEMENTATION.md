@@ -168,11 +168,9 @@ files; source hashes prevent applying it to a different installation state.
 - Portable boss bodies also emit a small EMEVD combat-activation event unless
   the destination already has deferred arena activation. The event enables AI
   and replans goals for replacements that otherwise spawn visible but idle.
-- New Londo's two Masses of Souls and their twelve overlapping Wisp entities
-  are treated as two inseparable groups and exchange only with each other.
-  Other invisible `c3501` helper variants are excluded from ordinary slots.
-  Arbitrary full-sized enemies can no longer occupy the low item tunnel, and
-  Wisps can no longer turn into twelve stacked unrelated enemies.
+- New Londo's two Masses of Souls use compact replacement archetypes that fit
+  their low tunnels. Their twelve invisible attached Wisps are disabled for
+  those replacements and remain excluded from the ordinary enemy pool.
 - When a New Londo Ghost receives an ordinary enemy replacement, it is moved
   to an exact vanilla ground-enemy spawn and collision rather than offset from
   its wall/water position, preventing kill-plane deaths and free souls.

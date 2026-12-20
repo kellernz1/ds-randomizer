@@ -196,6 +196,8 @@ test("real catalog produces deterministic enemies with visibly different models"
         "linked-hydra-dragon-permutation",
         "disabled-native-hydra-head",
         "linked-mass-of-souls-group-permutation",
+        "compact-mass-of-souls-replacement",
+        "disabled-replaced-mass-wisp",
         "grounded-linked-boss-auxiliary",
         "linked-boss-part-permutation",
         "disabled-bed-of-chaos-script-part",
@@ -316,25 +318,14 @@ test("real catalog produces deterministic enemies with visibly different models"
     (placement) => placement.linkedEnemyGroup?.startsWith("mass-of-souls-"),
   );
   assert.equal(massPlacements.length, 14);
-  assert.equal(
-    new Set(massPlacements.map((placement) => placement.sourceSlot)).size,
-    massPlacements.length,
-  );
-  assert.ok(
-    massPlacements.every(
-      (placement) =>
-        placement.compatibility ===
-          "linked-mass-of-souls-group-permutation" &&
-        placement.targetModelName === placement.modelName &&
-        placement.sourceSlot !== placement.slot,
-    ),
-  );
-  assert.equal(
-    massPlacements.find(
-      (placement) => placement.slot === "m16_00_00_00:c3500_0001",
-    )?.targetModelName,
-    "c3500",
-  );
+  const masses = massPlacements.filter((placement) => placement.modelName === "c3500");
+  const wisps = massPlacements.filter((placement) => placement.modelName === "c3501");
+  assert.equal(masses.length, 2);
+  assert.ok(masses.every((placement) =>
+    placement.targetModelName !== "c3500" &&
+    placement.compatibility === "compact-mass-of-souls-replacement"));
+  assert.equal(wisps.length, 12);
+  assert.ok(wisps.every((placement) => placement.disableEntity === true));
   assert.ok(
     first.placements.enemies
       .filter(
@@ -462,28 +453,25 @@ test("real catalog produces deterministic enemies with visibly different models"
   );
   assert.equal(parishPassive.forceCombatActivation, undefined);
   const stateManagedAsylumActors = new Set([
-    "m18_01_00_00:c2792_0000",
     "m18_01_00_00:c2500_0012",
     "m18_01_00_00:c2500_0013",
     "m18_01_00_00:c2500_0014",
     "m18_01_00_00:c2500_0015",
     "m18_01_00_00:c2500_0016",
     "m18_01_00_00:c2500_0017",
-    "m18_01_00_00:c2500_0018",
-    "m18_01_00_00:c2500_0019",
-    "m18_01_00_00:c2500_0020",
-    "m18_01_00_00:c2500_0021",
-    "m18_01_00_00:c2550_0001",
-    "m18_01_00_00:c2550_0002",
-    "m18_01_00_00:c2792_0001",
   ]);
   assert.ok(
     first.placements.enemies.every(
       (placement) => !stateManagedAsylumActors.has(placement.slot) &&
         !stateManagedAsylumActors.has(placement.sourceSlot),
     ),
-    "Asylum actors controlled by the tutorial/revisit event must stay vanilla",
+    "opening corridor and sealed-cell actors must stay vanilla",
   );
+  const revisitedAsylum = first.placements.enemies.filter((placement) =>
+    placement.map === "m18_01_00_00" &&
+    placement.entityId >= 1810200 && placement.entityId <= 1810213);
+  assert.equal(revisitedAsylum.length, 8);
+  assert.ok(revisitedAsylum.every((placement) => placement.changed));
   const activeMimics = ordinaryPlacements.filter(
     (placement) =>
       placement.targetModelName === "c2780" &&

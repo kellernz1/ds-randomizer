@@ -2364,6 +2364,14 @@ static EMEVD.Instruction IfAliveInstruction(
     return new EMEVD.Instruction(4, 0, args);
 }
 
+static EMEVD.Instruction IfBackreadEnabledInstruction(int entityId)
+{
+    var args = new byte[12];
+    BitConverter.GetBytes(entityId).CopyTo(args, 4);
+    args[8] = 1;
+    return new EMEVD.Instruction(4, 7, args);
+}
+
 static EMEVD.Instruction IfCharacterInsideRegionInstruction(
     int conditionGroup,
     int regionId)
@@ -2395,6 +2403,7 @@ static EMEVD.Instruction IfEventFlagEnabledInstruction(
 {
     var args = new byte[8];
     args[0] = unchecked((byte)(sbyte)conditionGroup);
+    args[1] = 1;
     BitConverter.GetBytes(flagId).CopyTo(args, 4);
     return new EMEVD.Instruction(3, 0, args);
 }
@@ -2659,6 +2668,33 @@ static List<PatchedFile> PatchBossNames(
 
         var emevd = EMEVD.Read(sourcePath);
         var changed = 0;
+        if (mapId == "m16_00_00_00")
+        {
+            var disabledWisps = disabledMapPlacements
+                .Where(placement => placement.TargetModelName == "c3501")
+                .Select(placement => placement.EntityId).ToHashSet();
+            if (disabledWisps.Count > 0)
+            {
+                // These parameterized vanilla events re-enable each wisp and
+                // issue Mass of Souls-specific AI commands to its parent.
+                // Remove only the instances belonging to replaced masses.
+                var constructor = emevd.Events.Single(entry => entry.ID == 0);
+                for (var i = constructor.Instructions.Count - 1; i >= 0; i--)
+                {
+                    var ins = constructor.Instructions[i];
+                    if (ins.Bank != 2000 || ins.ID != 0 || ins.ArgData.Length < 12)
+                        continue;
+                    var eventId = BitConverter.ToInt32(ins.ArgData, 4);
+                    var wispOffset = eventId == 11605200 ? 12 :
+                        eventId == 11605250 ? 8 : -1;
+                    if (wispOffset < 0 || ins.ArgData.Length < wispOffset + 4 ||
+                        !disabledWisps.Contains(BitConverter.ToInt32(ins.ArgData, wispOffset)))
+                        continue;
+                    RemoveEventInstruction(constructor, i, removeInstructionParameters: true);
+                    changed++;
+                }
+            }
+        }
         if (mapId == "m10_02_00_00" && recoveryFlagRemaps.Count > 0)
         {
             var recoveryEvent = emevd.Events.SingleOrDefault(entry => entry.ID == 50)
@@ -2779,6 +2815,8 @@ static List<PatchedFile> PatchBossNames(
             .Concat(disabledMapPlacements)
             .Select(placement => placement.EntityId)
             .ToHashSet();
+        if (mapId == "m10_01_00_00" && staticBridgeMapPlacements.Count > 0)
+            staticLifecycleEntityIds.Add(1010300);
         generallyPatchedEntityIds.ExceptWith(staticLifecycleEntityIds);
         if (patchAsylumIntro)
         {
@@ -2820,12 +2858,13 @@ static List<PatchedFile> PatchBossNames(
             deathEvent.Instructions.Clear();
             deathEvent.Parameters.Clear();
             deathEvent.Instructions.Add(skipIfAlive);
-            foreach (var entity in new[] { 1010300, 1010301, 1010302 })
+            var bridgeEntity = staticBridgeMapPlacements.Single().EntityId;
+            foreach (var entity in new[] { bridgeEntity, 1010301, 1010302 })
                 deathEvent.Instructions.Add(new EMEVD.Instruction(
                     2004, 5, new object[] { entity, 0 }));
             deathEvent.Instructions.Add(new EMEVD.Instruction(
                 1000, 4, Array.Empty<object>()));
-            deathEvent.Instructions.Add(IfDeadInstruction(0, 1010300));
+            deathEvent.Instructions.Add(IfDeadInstruction(0, bridgeEntity));
             changed++;
         }
         if (generallyPatchedEntityIds.Count > 0)
@@ -3341,6 +3380,22 @@ static List<PatchedFile> PatchBossNames(
                 var combatEvent = new EMEVD.Event(
                     nextCustomEventId++,
                     EMEVD.Event.RestBehaviorType.Restart);
+                if (mapId == "m18_01_00_00" &&
+                    placement.EntityId is >= 1810200 and <= 1810213)
+                {
+                    // Event 11810350 keeps revisit actors disabled during the
+                    // opening. Do not wake or enable a mimic/ghost until its
+                    // own vanilla revisit lifecycle is active.
+                    combatEvent.Instructions.Add(
+                        IfEventFlagEnabledInstruction(0, 11810000));
+                }
+                if (placement.TargetModelName is "c2670" or "c2680")
+                {
+                    // AI changes sent before a distant character is streamed
+                    // in can be lost. Wake ghosts once their backread exists.
+                    combatEvent.Instructions.Add(
+                        IfBackreadEnabledInstruction(placement.EntityId));
+                }
                 if (placement.TargetModelName == "c2780")
                 {
                     // Synthetic chest mimics may inherit an unopened/disabled
@@ -3589,6 +3644,22 @@ static List<PatchedFile> PatchBossNames(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         emevd.Write(outputPath);
         var verification = EMEVD.Read(outputPath);
+        if (mapId == "m16_00_00_00")
+        {
+            var disabledWisps = disabledMapPlacements
+                .Where(placement => placement.TargetModelName == "c3501")
+                .Select(placement => placement.EntityId).ToHashSet();
+            var constructor = verification.Events.Single(entry => entry.ID == 0);
+            foreach (var ins in constructor.Instructions.Where(ins =>
+                         ins.Bank == 2000 && ins.ID == 0 && ins.ArgData.Length >= 12))
+            {
+                var eventId = BitConverter.ToInt32(ins.ArgData, 4);
+                var offset = eventId == 11605200 ? 12 : eventId == 11605250 ? 8 : -1;
+                if (offset >= 0 && ins.ArgData.Length >= offset + 4 &&
+                    disabledWisps.Contains(BitConverter.ToInt32(ins.ArgData, offset)))
+                    throw new InvalidDataException("Replaced Mass of Souls wisp event remained active.");
+            }
+        }
         if (mapId == "m14_00_00_00" && mapGroup.Any(placement =>
                 placement.EntityId == 1400800 &&
                 placement.TargetModelName is "c2230" or "c2231" or "c2232"))
@@ -4146,6 +4217,24 @@ static List<PatchedFile> PatchBossNames(
                 var eventId = nextCustomEventId++;
                 var combatEvent = verification.Events.Single(entry =>
                     entry.ID == eventId);
+                var revisitOffset = mapId == "m18_01_00_00" &&
+                    placement.EntityId is >= 1810200 and <= 1810213 ? 1 : 0;
+                if (revisitOffset == 1 &&
+                    (combatEvent.Instructions.Count == 0 ||
+                     combatEvent.Instructions[0].Bank != 3 ||
+                     combatEvent.Instructions[0].ID != 0 ||
+                     combatEvent.Instructions[0].ArgData[1] != 1 ||
+                     BitConverter.ToInt32(combatEvent.Instructions[0].ArgData, 4) != 11810000))
+                    throw new InvalidDataException("Asylum revisit combat guard did not persist.");
+                var ghostOffset = placement.TargetModelName is "c2670" or "c2680" ? 1 : 0;
+                if (ghostOffset == 1 &&
+                    (combatEvent.Instructions.Count <= revisitOffset ||
+                     combatEvent.Instructions[revisitOffset].Bank != 4 ||
+                     combatEvent.Instructions[revisitOffset].ID != 7 ||
+                     BitConverter.ToInt32(combatEvent.Instructions[revisitOffset].ArgData, 4) != placement.EntityId ||
+                     combatEvent.Instructions[revisitOffset].ArgData[8] != 1))
+                    throw new InvalidDataException("Ghost combat backread guard did not persist.");
+                var instructions = combatEvent.Instructions.Skip(revisitOffset + ghostOffset).ToList();
                 var mimicOffset = placement.TargetModelName == "c2780" ? 2 : 0;
                 var chestMimicReward =
                     placement.ChestMimic && placement.AwardItemLotId.HasValue;
@@ -4153,45 +4242,45 @@ static List<PatchedFile> PatchBossNames(
                 var expectedInstructionCount =
                     6 + mimicOffset + (chestMimicReward ? 3 : 0);
                 var invalidChestMimicReward = chestMimicReward &&
-                    (combatEvent.Instructions.Count < 3 ||
-                     combatEvent.Instructions[^3].Bank != 2003 ||
-                     combatEvent.Instructions[^3].ID != 36 ||
+                    (instructions.Count < 3 ||
+                     instructions[^3].Bank != 2003 ||
+                     instructions[^3].ID != 36 ||
                      BitConverter.ToInt32(
-                         combatEvent.Instructions[^3].ArgData, 0) != placement.AwardItemLotId ||
-                     combatEvent.Instructions[^2].Bank != 4 ||
-                     combatEvent.Instructions[^2].ID != 0 ||
-                     combatEvent.Instructions[^1].Bank != 2006 ||
-                     combatEvent.Instructions[^1].ID != 2);
+                         instructions[^3].ArgData, 0) != placement.AwardItemLotId ||
+                     instructions[^2].Bank != 4 ||
+                     instructions[^2].ID != 0 ||
+                     instructions[^1].Bank != 2006 ||
+                     instructions[^1].ID != 2);
                 if (combatEvent.RestBehavior != expectedRestBehavior ||
-                    combatEvent.Instructions.Count != expectedInstructionCount ||
+                    instructions.Count != expectedInstructionCount ||
                     invalidChestMimicReward ||
                     (mimicOffset == 2 &&
-                     (combatEvent.Instructions[0].Bank != 2004 ||
-                      combatEvent.Instructions[0].ID != 5 ||
+                     (instructions[0].Bank != 2004 ||
+                      instructions[0].ID != 5 ||
                       BitConverter.ToInt32(
-                          combatEvent.Instructions[0].ArgData, 4) != 1 ||
-                      combatEvent.Instructions[1].Bank != 2003 ||
-                      combatEvent.Instructions[1].ID != 18 ||
+                          instructions[0].ArgData, 4) != 1 ||
+                      instructions[1].Bank != 2003 ||
+                      instructions[1].ID != 18 ||
                       BitConverter.ToInt32(
-                          combatEvent.Instructions[1].ArgData, 4) != 3001 ||
-                      combatEvent.Instructions[1].ArgData[9] != 0)) ||
-                    combatEvent.Instructions[mimicOffset].Bank != 2004 ||
-                    combatEvent.Instructions[mimicOffset].ID != 9 ||
+                          instructions[1].ArgData, 4) != 3001 ||
+                      instructions[1].ArgData[9] != 0)) ||
+                    instructions[mimicOffset].Bank != 2004 ||
+                    instructions[mimicOffset].ID != 9 ||
                     BitConverter.ToInt32(
-                        combatEvent.Instructions[mimicOffset].ArgData, 0) !=
+                        instructions[mimicOffset].ArgData, 0) !=
                         placement.EntityId ||
-                    combatEvent.Instructions[1 + mimicOffset].Bank != 2004 ||
-                    combatEvent.Instructions[1 + mimicOffset].ID != 2 ||
-                    combatEvent.Instructions[2 + mimicOffset].Bank != 2004 ||
-                    combatEvent.Instructions[2 + mimicOffset].ID != 1 ||
+                    instructions[1 + mimicOffset].Bank != 2004 ||
+                    instructions[1 + mimicOffset].ID != 2 ||
+                    instructions[2 + mimicOffset].Bank != 2004 ||
+                    instructions[2 + mimicOffset].ID != 1 ||
                     BitConverter.ToInt32(
-                        combatEvent.Instructions[2 + mimicOffset].ArgData, 4) != 1 ||
-                    combatEvent.Instructions[3 + mimicOffset].Bank != 2004 ||
-                    combatEvent.Instructions[3 + mimicOffset].ID != 16 ||
-                    combatEvent.Instructions[4 + mimicOffset].Bank != 2004 ||
-                    combatEvent.Instructions[4 + mimicOffset].ID != 20 ||
-                    combatEvent.Instructions[5 + mimicOffset].Bank != 4 ||
-                    combatEvent.Instructions[5 + mimicOffset].ID != 0 ||
+                        instructions[2 + mimicOffset].ArgData, 4) != 1 ||
+                    instructions[3 + mimicOffset].Bank != 2004 ||
+                    instructions[3 + mimicOffset].ID != 16 ||
+                    instructions[4 + mimicOffset].Bank != 2004 ||
+                    instructions[4 + mimicOffset].ID != 20 ||
+                    instructions[5 + mimicOffset].Bank != 4 ||
+                    instructions[5 + mimicOffset].ID != 0 ||
                     !IsInitialized(eventId))
                 {
                     throw new InvalidDataException(
@@ -5282,7 +5371,10 @@ static GameParamPatchResult? PatchGameParam(
                 row.ID == placement.DestinationThinkParamId);
             var perceptionFields = new HashSet<string>(StringComparer.Ordinal)
             {
-                "BattleStartDist", "eye_dist", "ear_dist",
+                "BattleStartDist", "eye_dist", "ear_dist", "nose_dist",
+                "maxBackhomeDist", "backhomeDist", "backhomeBattleDist",
+                "SightTargetForgetTime", "SoundTargetForgetTime",
+                "eye_angX", "eye_angY", "ear_angX", "ear_angY",
             };
             AssertCells(
                 RowCells(destination),
@@ -5566,7 +5658,13 @@ static void AddCustomThinkRows(PARAM thinkParam, List<PatchPlacement> placements
             }
             var perceptionFields = new HashSet<string>(StringComparer.Ordinal)
             {
-                "BattleStartDist", "eye_dist", "ear_dist",
+                // Sight, hearing and smell, together with the destination's
+                // pursuit/leash distances, govern how far a replacement can
+                // detect and follow the player through adjacent passages.
+                "BattleStartDist", "eye_dist", "ear_dist", "nose_dist",
+                "maxBackhomeDist", "backhomeDist", "backhomeBattleDist",
+                "SightTargetForgetTime", "SoundTargetForgetTime",
+                "eye_angX", "eye_angY", "ear_angX", "ear_angY",
             };
             CopyCells(
                 RowCells(destination),

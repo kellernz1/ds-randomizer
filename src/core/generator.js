@@ -150,26 +150,15 @@ const asylumPassiveSlots = new Set([
   "m18_01_00_00:c2500_0005",
 ]);
 const asylumStateManagedSlots = new Set([
-  // The first four actors wait in the shield/weapon corridor after the
-  // opening boss; the next two sit in sealed cells on either side of the
-  // player's opening cell. All fourteen IDs are explicitly enabled and
-  // disabled by vanilla event 11810350 as the tutorial/revisit state changes.
-  // Replacing one can spawn a wall-phasing Ghost in the starting cell or crash
-  // when the post-boss corridor streams its event-controlled actor.
-  "m18_01_00_00:c2792_0000",
+  // Keep the opening corridor actors and the sealed-cell actors vanilla.
+  // The remaining revisit enemies can be shuffled while event 11810350 still
+  // controls their visibility; combat activation waits for the revisit flag.
   "m18_01_00_00:c2500_0012",
   "m18_01_00_00:c2500_0013",
   "m18_01_00_00:c2500_0014",
   "m18_01_00_00:c2500_0015",
   "m18_01_00_00:c2500_0016",
   "m18_01_00_00:c2500_0017",
-  "m18_01_00_00:c2500_0018",
-  "m18_01_00_00:c2500_0019",
-  "m18_01_00_00:c2500_0020",
-  "m18_01_00_00:c2500_0021",
-  "m18_01_00_00:c2550_0001",
-  "m18_01_00_00:c2550_0002",
-  "m18_01_00_00:c2792_0001",
 ]);
 const newLondoPassiveSlots = new Set(
   Array.from(
@@ -1055,8 +1044,45 @@ function buildMassOfSoulsPlan(config, catalog) {
     return { placements: [], reservedSlotIds: new Set() };
   }
   const reservedSlotIds = new Set(groups.flat().map((slot) => slot.id));
+  // These two encounters occupy low, narrow tunnels. Draw from ordinary
+  // compact combat archetypes, and disable only their invisible attached
+  // wisps when the mass itself is replaced.
+  const compactModels = new Set([
+    "c2500", "c2520", "c2530", "c2540", "c2550", "c2560",
+    "c2900", "c2940", "c3200", "c3340", "c3480",
+  ]);
+  const candidatesByModel = new Map();
+  for (const slot of catalog.enemySlots) {
+    if (!compactModels.has(slot.modelName) || isEnemyBanned(config, slot.modelName) ||
+        slot.dummy || slot.teamType !== 0 || slot.baseHp <= 0 ||
+        slot.thinkParamId !== Number(slot.modelName.slice(1)) * 100 ||
+        !(slot.hitRadius > 0 && slot.hitRadius <= 0.5) ||
+        !(slot.hitHeight > 0 && slot.hitHeight <= 1.5) ||
+        (config.excludeGravelordEnemies && gravelordNpcIds.has(slot.npcParamId)))
+      continue;
+    if (!candidatesByModel.has(slot.modelName)) candidatesByModel.set(slot.modelName, slot);
+  }
+  const candidates = enemyStream(config, "mass-of-souls").shuffle(
+    [...candidatesByModel.values()],
+  );
   const placements = [];
   groups.forEach((targetGroup, groupIndex) => {
+    if (candidates.length > 0) {
+      const source = candidates[groupIndex % candidates.length];
+      placements.push(enemyPlacement(config, targetGroup[0], source,
+        9_180_000 + groupIndex, {
+          compatibility: "compact-mass-of-souls-replacement",
+          linkedEnemyGroup: `mass-of-souls-${groupIndex}`,
+        }));
+      for (const wisp of targetGroup.slice(1)) {
+        placements.push(enemyPlacement(config, wisp, wisp, null, {
+          compatibility: "disabled-replaced-mass-wisp",
+          linkedEnemyGroup: `mass-of-souls-${groupIndex}`,
+          disableEntity: true,
+        }));
+      }
+      return;
+    }
     const sourceGroup = groups[1 - groupIndex];
     targetGroup.forEach((target, index) => {
       placements.push(enemyPlacement(
