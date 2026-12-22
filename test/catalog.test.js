@@ -1539,6 +1539,18 @@ test("Gwyndolin remains eligible for Asylum and Asylum Demon for Quelaag", async
   assert.equal(asylumDemon.forceCombatActivation, true);
 });
 
+test("Pinwheel remains eligible for Quelaag's arena", async () => {
+  const gameCatalog = await catalog();
+  const result = generate({
+    ...defaultConfig,
+    seed: "pinwheel-quelaag-11",
+    randomizeItems: false,
+    randomizeShops: false,
+  }, { gameCatalog });
+  assert.equal(result.placements.bosses.find((entry) =>
+    entry.slot === "m14_00_00_00:c5280_0000")?.targetModelName, "c3320");
+});
+
 test("Butterfly remains in the boss pool but never occupies either Smough phase", async () => {
   const gameCatalog = await catalog();
   for (let seed = 0; seed < 8; seed += 1) {

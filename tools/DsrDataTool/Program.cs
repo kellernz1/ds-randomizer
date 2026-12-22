@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.46";
+const string RandomizerVersion = "0.6.47";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -1492,6 +1492,29 @@ static PatchReport PatchEnemies(
         }
 
         var msb = MSB1.Read(sourcePath);
+        var quelaagPinwheel = mapGroup.Any(placement =>
+            placement.SlotId == "m14_00_00_00:c5280_0000" &&
+            placement.TargetModelName == "c3320");
+        if (quelaagPinwheel)
+        {
+            // Retail entrance warp and Quelaag's authored spawn are known
+            // walkable points at opposite ends of the arena.
+            foreach (var (id, position, rotation) in new[]
+                     {
+                         (1402980, new System.Numerics.Vector3(17.2f, -237.14f, 113.51f), 90f),
+                         (1402981, new System.Numerics.Vector3(77.26f, -238.83f, 124.99f), -90f),
+                     })
+            {
+                if (msb.Regions.GetEntries().Any(region => region.EntityID == id))
+                    throw new InvalidDataException($"Quelaag teleport region {id} is already in use.");
+                msb.Regions.Add(new MSB1.Region
+                {
+                    Name = $"Randomizer_Pinwheel_{id}", EntityID = id,
+                    Shape = new MSB.Shape.Point(), Position = position,
+                    Rotation = new System.Numerics.Vector3(0, rotation, 0),
+                });
+            }
+        }
         if (mapGroup.Any(placement =>
                 placement.SlotId == "m18_01_00_00:c2232_0000" &&
                 placement.TargetModelName == "c5320"))
@@ -1699,6 +1722,9 @@ static PatchReport PatchEnemies(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         msb.Write(outputPath);
         var verification = MSB1.Read(outputPath);
+        if (quelaagPinwheel && new[] { 1402980, 1402981 }.Any(id =>
+                !verification.Regions.GetEntries().Any(region => region.EntityID == id)))
+            throw new InvalidDataException("Quelaag Pinwheel teleport regions did not persist.");
         if (mapGroup.Any(placement =>
                 placement.SlotId == "m18_01_00_00:c2232_0000" &&
                 placement.TargetModelName == "c5320"))
@@ -2762,6 +2788,9 @@ static List<PatchedFile> PatchBossNames(
             disabledMapPlacements.Count +
             forceCombatMapPlacements.Count +
             (protectQuelaagFireKeeper ? 1 : 0) +
+            (mapId == "m14_00_00_00" && mapGroup.Any(placement =>
+                placement.SlotId == "m14_00_00_00:c5280_0000" &&
+                placement.TargetModelName == "c3320") ? 1 : 0) +
             (mapId == "m18_01_00_00" && mapGroup.Any(placement =>
                 placement.SlotId == "m18_01_00_00:c2232_0000" &&
                 placement.TargetModelName == "c5320") ? 1 : 0);
@@ -2788,6 +2817,16 @@ static List<PatchedFile> PatchBossNames(
                 placement => placement.ActivationWarpRegionId!.Value);
         bool IsDeferredWarpInstruction(EMEVD.Instruction instruction)
         {
+            if (mapId == "m14_00_00_00" &&
+                mapGroup.Any(placement => placement.SlotId == "m14_00_00_00:c5280_0000" &&
+                    placement.TargetModelName == "c3320") &&
+                instruction.Bank == 2004 && instruction.ArgData.Length >= 8 &&
+                BitConverter.ToInt32(instruction.ArgData, 0) == 1400800 &&
+                ((instruction.ID == 41 && instruction.ArgData.Length >= 12 &&
+                  BitConverter.ToInt32(instruction.ArgData, 8) is 1402980 or 1402981) ||
+                 (instruction.ID == 13 &&
+                  BitConverter.ToInt32(instruction.ArgData, 4) is 1402980 or 1402981)))
+                return true;
             if (mapId == "m18_01_00_00" &&
                 mapGroup.Any(placement => placement.SlotId == "m18_01_00_00:c2232_0000" &&
                     placement.TargetModelName == "c5320") &&
@@ -2811,6 +2850,13 @@ static List<PatchedFile> PatchBossNames(
                 (instruction.ID == 13 &&
                  BitConverter.ToInt32(instruction.ArgData, 4) == warpRegionId);
         }
+        bool IsPinwheelTeleportAnimation(EMEVD.Instruction instruction) =>
+            mapId == "m14_00_00_00" &&
+            mapGroup.Any(placement => placement.SlotId == "m14_00_00_00:c5280_0000" &&
+                placement.TargetModelName == "c3320") &&
+            instruction.Bank == 2003 && instruction.ID == 18 && instruction.ArgData.Length >= 8 &&
+            BitConverter.ToInt32(instruction.ArgData, 0) == 1400800 &&
+            BitConverter.ToInt32(instruction.ArgData, 4) == 7000;
         var staticLifecycleEntityIds = staticBridgeMapPlacements
             .Concat(disabledMapPlacements)
             .Select(placement => placement.EntityId)
@@ -3486,6 +3532,42 @@ static List<PatchedFile> PatchBossNames(
                     teleport.Instructions.Add(new EMEVD.Instruction(2004, 20,
                         new object[] { asylumGwyndolin.EntityId }));
                 }
+                RegisterCustomEvent(teleport);
+            }
+            var pinwheel = mapGroup.FirstOrDefault(placement =>
+                placement.SlotId == "m14_00_00_00:c5280_0000" &&
+                placement.TargetModelName == "c3320");
+            if (pinwheel != null)
+            {
+                var teleport = new EMEVD.Event(nextCustomEventId++,
+                    EMEVD.Event.RestBehaviorType.Restart);
+                foreach (var region in new[] { 1402980, 1402981 })
+                {
+                    var trigger = new byte[16];
+                    BitConverter.GetBytes(pinwheel.EntityId).CopyTo(trigger, 4);
+                    BitConverter.GetBytes(600).CopyTo(trigger, 8);
+                    trigger[12] = 1;
+                    teleport.Instructions.Add(new EMEVD.Instruction(4, 8, trigger));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 5,
+                        new object[] { pinwheel.EntityId, 0 }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(1001, 0,
+                        new object[] { 3.0f }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 41,
+                        new object[] { pinwheel.EntityId, 1, region, -1 }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 13,
+                        new object[] { pinwheel.EntityId, region }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 5,
+                        new object[] { pinwheel.EntityId, 1 }));
+                    teleport.Instructions.Add(ForceAnimationInstruction(pinwheel.EntityId, 7000, false));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 1,
+                        new object[] { pinwheel.EntityId, 1 }));
+                    teleport.Instructions.Add(new EMEVD.Instruction(2004, 20,
+                        new object[] { pinwheel.EntityId }));
+                    var ended = (byte[])trigger.Clone();
+                    ended[12] = 0;
+                    teleport.Instructions.Add(new EMEVD.Instruction(4, 8, ended));
+                }
+                teleport.Instructions.Add(new EMEVD.Instruction(1000, 4, new object[] { 1 }));
                 RegisterCustomEvent(teleport);
             }
             if (protectQuelaagFireKeeper)
@@ -4288,6 +4370,20 @@ static List<PatchedFile> PatchBossNames(
                         $"{placement.SlotId}.");
                 }
             }
+            if (mapId == "m14_00_00_00" && mapGroup.Any(placement =>
+                    placement.SlotId == "m14_00_00_00:c5280_0000" &&
+                    placement.TargetModelName == "c3320"))
+            {
+                var eventId = nextCustomEventId++;
+                var teleport = verification.Events.Single(entry => entry.ID == eventId);
+                if (teleport.RestBehavior != EMEVD.Event.RestBehaviorType.Restart ||
+                    teleport.Instructions.Count != 21 ||
+                    !new[] { 1402980, 1402981 }.All(region =>
+                        teleport.Instructions.Any(ins => ins.Bank == 2004 && ins.ID == 41 &&
+                            BitConverter.ToInt32(ins.ArgData, 8) == region)) ||
+                    !IsInitialized(eventId))
+                    throw new InvalidDataException("Quelaag Pinwheel teleport event did not persist.");
+            }
             if (protectQuelaagFireKeeper)
             {
                 const int fireKeeperEntityId = 1400700;
@@ -4355,6 +4451,7 @@ static List<PatchedFile> PatchBossNames(
                           BitConverter.ToInt32(instruction.ArgData, 0)) &&
                       BitConverter.ToInt32(instruction.ArgData, 4) == 0) &&
                     !IsDeferredWarpInstruction(instruction) &&
+                    !IsPinwheelTeleportAnimation(instruction) &&
                     !(instruction.Bank == 2004 &&
                       instruction.ID == 21 &&
                       instruction.ArgData.Length >= 8 &&
@@ -4394,6 +4491,7 @@ static List<PatchedFile> PatchBossNames(
                         BitConverter.ToInt32(instruction.ArgData, 0)) &&
                     !IsClearSpecialStandbyInstruction(instruction) &&
                     !IsDeferredWarpInstruction(instruction) &&
+                    !IsPinwheelTeleportAnimation(instruction) &&
                     !(instruction.Bank == 2004 &&
                       instruction.ID == 21 &&
                       instruction.ArgData.Length >= 8 &&
