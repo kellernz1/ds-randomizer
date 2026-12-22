@@ -1551,6 +1551,20 @@ test("Pinwheel remains eligible for Quelaag's arena", async () => {
     entry.slot === "m14_00_00_00:c5280_0000")?.targetModelName, "c3320");
 });
 
+test("Moonlight Butterfly remains eligible for Artorias's arena", async () => {
+  const gameCatalog = await catalog();
+  const result = generate({
+    ...defaultConfig,
+    seed: "artorias-butterfly-37",
+    randomizeItems: false,
+    randomizeShops: false,
+  }, { gameCatalog });
+  const artorias = result.placements.bosses.find((entry) =>
+    entry.slot === "m12_01_00_00:c4100_0000");
+  assert.equal(artorias?.targetModelName, "c3230");
+  assert.equal(artorias.entityId, 1210820);
+});
+
 test("Butterfly remains in the boss pool but never occupies either Smough phase", async () => {
   const gameCatalog = await catalog();
   for (let seed = 0; seed < 8; seed += 1) {

@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.47";
+const string RandomizerVersion = "0.6.48";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -1492,6 +1492,31 @@ static PatchReport PatchEnemies(
         }
 
         var msb = MSB1.Read(sourcePath);
+        var artoriasButterfly = mapGroup.Any(placement =>
+            placement.SlotId == "m12_01_00_00:c4100_0000" &&
+            placement.TargetModelName == "c3230");
+        if (artoriasButterfly)
+        {
+            foreach (var id in new[] { 1212980, 1212981 })
+                if (msb.Regions.GetEntries().Any(region => region.EntityID == id))
+                    throw new InvalidDataException($"Artorias Butterfly region {id} is already in use.");
+            // The original Artorias spawn is at the center of the arena.
+            // The sphere covers the arena and enough vertical space for flight,
+            // but not the out-of-bounds area beyond its walls or floor.
+            msb.Regions.Add(new MSB1.Region
+            {
+                Name = "Randomizer_Artorias_Butterfly_Bounds", EntityID = 1212980,
+                Shape = new MSB.Shape.Sphere { Radius = 28f },
+                Position = new System.Numerics.Vector3(1059f, -323f, 816f),
+            });
+            msb.Regions.Add(new MSB1.Region
+            {
+                Name = "Randomizer_Artorias_Butterfly_Return", EntityID = 1212981,
+                Shape = new MSB.Shape.Point(),
+                Position = new System.Numerics.Vector3(1059f, -327f, 816f),
+                Rotation = new System.Numerics.Vector3(0, 60f, 0),
+            });
+        }
         var quelaagPinwheel = mapGroup.Any(placement =>
             placement.SlotId == "m14_00_00_00:c5280_0000" &&
             placement.TargetModelName == "c3320");
@@ -1722,6 +1747,16 @@ static PatchReport PatchEnemies(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         msb.Write(outputPath);
         var verification = MSB1.Read(outputPath);
+        if (artoriasButterfly)
+        {
+            var bounds = verification.Regions.GetEntries().SingleOrDefault(region => region.EntityID == 1212980);
+            var home = verification.Regions.GetEntries().SingleOrDefault(region => region.EntityID == 1212981);
+            if (bounds?.Shape is not MSB.Shape.Sphere sphere || sphere.Radius != 28f ||
+                bounds.Position != new System.Numerics.Vector3(1059f, -323f, 816f) ||
+                home?.Shape is not MSB.Shape.Point ||
+                home.Position != new System.Numerics.Vector3(1059f, -327f, 816f))
+                throw new InvalidDataException("Artorias Butterfly containment regions did not persist.");
+        }
         if (quelaagPinwheel && new[] { 1402980, 1402981 }.Any(id =>
                 !verification.Regions.GetEntries().Any(region => region.EntityID == id)))
             throw new InvalidDataException("Quelaag Pinwheel teleport regions did not persist.");
@@ -2788,6 +2823,9 @@ static List<PatchedFile> PatchBossNames(
             disabledMapPlacements.Count +
             forceCombatMapPlacements.Count +
             (protectQuelaagFireKeeper ? 1 : 0) +
+            (mapId == "m12_01_00_00" && mapGroup.Any(placement =>
+                placement.SlotId == "m12_01_00_00:c4100_0000" &&
+                placement.TargetModelName == "c3230") ? 1 : 0) +
             (mapId == "m14_00_00_00" && mapGroup.Any(placement =>
                 placement.SlotId == "m14_00_00_00:c5280_0000" &&
                 placement.TargetModelName == "c3320") ? 1 : 0) +
@@ -2817,6 +2855,15 @@ static List<PatchedFile> PatchBossNames(
                 placement => placement.ActivationWarpRegionId!.Value);
         bool IsDeferredWarpInstruction(EMEVD.Instruction instruction)
         {
+            if (mapId == "m12_01_00_00" &&
+                mapGroup.Any(placement => placement.SlotId == "m12_01_00_00:c4100_0000" &&
+                    placement.TargetModelName == "c3230") &&
+                instruction.Bank == 2004 && instruction.ArgData.Length >= 8 &&
+                BitConverter.ToInt32(instruction.ArgData, 0) == 1210820 &&
+                ((instruction.ID == 41 && instruction.ArgData.Length >= 12 &&
+                  BitConverter.ToInt32(instruction.ArgData, 8) == 1212981) ||
+                 (instruction.ID == 13 && BitConverter.ToInt32(instruction.ArgData, 4) == 1212981)))
+                return true;
             if (mapId == "m14_00_00_00" &&
                 mapGroup.Any(placement => placement.SlotId == "m14_00_00_00:c5280_0000" &&
                     placement.TargetModelName == "c3320") &&
@@ -3569,6 +3616,44 @@ static List<PatchedFile> PatchBossNames(
                 }
                 teleport.Instructions.Add(new EMEVD.Instruction(1000, 4, new object[] { 1 }));
                 RegisterCustomEvent(teleport);
+            }
+            var artoriasButterfly = mapGroup.FirstOrDefault(placement =>
+                placement.SlotId == "m12_01_00_00:c4100_0000" &&
+                placement.TargetModelName == "c3230");
+            if (artoriasButterfly != null)
+            {
+                var containment = new EMEVD.Event(nextCustomEventId++,
+                    EMEVD.Event.RestBehaviorType.Restart);
+                // Wait until the battle event has completed its opening and
+                // health-bar sequence; never pull the boss in before the fog.
+                containment.Instructions.Add(IfEventFlagEnabledInstruction(0, 11215013));
+                var outside = new byte[12];
+                outside[0] = 1;
+                BitConverter.GetBytes(artoriasButterfly.EntityId).CopyTo(outside, 4);
+                BitConverter.GetBytes(1212980).CopyTo(outside, 8);
+                containment.Instructions.Add(new EMEVD.Instruction(3, 2, outside));
+                containment.Instructions.Add(IfAliveInstruction(1, artoriasButterfly.EntityId));
+                // IfConditionTrue(0, input_condition=1) uses packed byte
+                // arguments; full-width integer arguments do not activate
+                // the engine's condition group correctly.
+                containment.Instructions.Add(new EMEVD.Instruction(0, 0,
+                    new byte[] { 0, 1, 1, 0 }));
+                containment.Instructions.Add(new EMEVD.Instruction(2004, 1,
+                    new object[] { artoriasButterfly.EntityId, 0 }));
+                containment.Instructions.Add(new EMEVD.Instruction(2004, 41,
+                    new object[] { artoriasButterfly.EntityId, 1, 1212981, -1 }));
+                containment.Instructions.Add(new EMEVD.Instruction(2004, 13,
+                    new object[] { artoriasButterfly.EntityId, 1212981 }));
+                containment.Instructions.Add(new EMEVD.Instruction(2004, 10,
+                    new object[] { artoriasButterfly.EntityId, 1 }));
+                containment.Instructions.Add(ForceAnimationInstruction(
+                    artoriasButterfly.EntityId, 3020, true));
+                containment.Instructions.Add(new EMEVD.Instruction(2004, 1,
+                    new object[] { artoriasButterfly.EntityId, 1 }));
+                containment.Instructions.Add(new EMEVD.Instruction(2004, 20,
+                    new object[] { artoriasButterfly.EntityId }));
+                containment.Instructions.Add(new EMEVD.Instruction(1000, 4, new object[] { 1 }));
+                RegisterCustomEvent(containment);
             }
             if (protectQuelaagFireKeeper)
             {
@@ -4383,6 +4468,34 @@ static List<PatchedFile> PatchBossNames(
                             BitConverter.ToInt32(ins.ArgData, 8) == region)) ||
                     !IsInitialized(eventId))
                     throw new InvalidDataException("Quelaag Pinwheel teleport event did not persist.");
+            }
+            if (mapId == "m12_01_00_00" && mapGroup.Any(placement =>
+                    placement.SlotId == "m12_01_00_00:c4100_0000" &&
+                    placement.TargetModelName == "c3230"))
+            {
+                var eventId = nextCustomEventId++;
+                var containment = verification.Events.Single(entry => entry.ID == eventId);
+                if (containment.RestBehavior != EMEVD.Event.RestBehaviorType.Restart ||
+                    containment.Instructions.Count != 12 ||
+                    containment.Instructions[0].Bank != 3 ||
+                    containment.Instructions[0].ID != 0 ||
+                    containment.Instructions[0].ArgData[1] != 1 ||
+                    BitConverter.ToInt32(containment.Instructions[0].ArgData, 4) != 11215013 ||
+                    containment.Instructions[1].Bank != 3 ||
+                    containment.Instructions[1].ID != 2 ||
+                    containment.Instructions[1].ArgData[1] != 0 ||
+                    BitConverter.ToInt32(containment.Instructions[1].ArgData, 4) != 1210820 ||
+                    BitConverter.ToInt32(containment.Instructions[1].ArgData, 8) != 1212980 ||
+                    containment.Instructions[3].Bank != 0 ||
+                    containment.Instructions[3].ID != 0 ||
+                    !containment.Instructions[3].ArgData.SequenceEqual(new byte[] { 0, 1, 1, 0 }) ||
+                    containment.Instructions[5].Bank != 2004 ||
+                    containment.Instructions[5].ID != 41 ||
+                    BitConverter.ToInt32(containment.Instructions[5].ArgData, 8) != 1212981 ||
+                    containment.Instructions[^1].Bank != 1000 ||
+                    containment.Instructions[^1].ID != 4 ||
+                    !IsInitialized(eventId))
+                    throw new InvalidDataException("Artorias Butterfly containment event did not persist.");
             }
             if (protectQuelaagFireKeeper)
             {
