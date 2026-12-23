@@ -1836,6 +1836,54 @@ test("progression protection fixes Lordvessel and Key to the Seal", async () => 
   );
 });
 
+test("Lord Souls never occupy conditional or random boss reward slots", async () => {
+  const gameCatalog = await catalog();
+  const conditionalBossRows = new Set([
+    52710000, // Leo Ring: only the second-phase Ornstein reward
+    22400000, 22400100, 22500000, 22500200, // rare demon weapons
+    33200000, 33200200, // mutually exclusive / random Pinwheel masks
+  ]);
+  for (const randomizeEnemyDrops of [false, true]) {
+    for (const randomizeLordvessel of [false, true]) {
+      for (const seed of ["leo-progression-6", "lord-reward-safety-1"]) {
+        const result = generate({
+          ...defaultConfig, seed, randomizeLordSouls: true,
+          randomizeLordvessel, randomizeEnemyDrops,
+          randomizeGifts: true, randomizeShops: true,
+        }, { gameCatalog });
+        const placements = [
+          ...result.placements.items, ...result.placements.enemyDrops,
+          ...result.placements.gifts, ...result.placements.shops,
+        ];
+        const lordSouls = placements.filter((entry) =>
+          entry.itemCategory === 0x40000000 &&
+          [2500, 2501, 2502, 2503].includes(entry.itemId));
+        assert.deepEqual(lordSouls.map((entry) => entry.itemId).sort(),
+          [2500, 2501, 2502, 2503]);
+        assert.ok(placements.every((entry) =>
+          !conditionalBossRows.has(entry.rowId) || !entry.progression));
+        assert.ok(lordSouls.every((entry) =>
+          entry.progression && !conditionalBossRows.has(entry.rowId)));
+        assert.ok(placements.some((entry) => entry.rowId === 52710000));
+        assert.ok(placements.some((entry) => entry.sourceRowId === 52710000));
+      }
+    }
+  }
+  const vesselOnly = generate({
+    ...defaultConfig, seed: "vessel-reward-safety", randomizeLordvessel: true,
+    randomizeLordSouls: false, randomizeEnemyDrops: true,
+  }, { gameCatalog });
+  const vesselPlacements = [
+    ...vesselOnly.placements.items, ...vesselOnly.placements.enemyDrops,
+    ...vesselOnly.placements.gifts, ...vesselOnly.placements.shops,
+  ];
+  const vessel = vesselPlacements.find((entry) => entry.sourceRowId === 1090);
+  assert.ok(vessel?.progression);
+  assert.ok(!conditionalBossRows.has(vessel.rowId));
+  assert.ok(vesselPlacements.every((entry) =>
+    entry.itemCategory !== 0x40000000 || ![2500, 2501, 2502, 2503].includes(entry.itemId)));
+});
+
 test("requested event-bound shop goods randomize while the remainder stay protected", async () => {
   const gameCatalog = await catalog();
   const protectedResult = generate(

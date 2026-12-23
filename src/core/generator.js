@@ -31,6 +31,12 @@ const gravelordNpcIds = new Set([
   ...Array.from({ length: 15 }, (_, index) => 349200 + index),
 ]);
 const lordSoulGoodsIds = new Set([2500, 2501, 2502, 2503]);
+// These reward lots are unconditional, single-item boss drops. Other boss
+// rewards include the order-dependent Leo Ring, random demon weapons, and
+// mutually exclusive Pinwheel masks, so they cannot hold required items.
+const guaranteedBossProgressionLotIds = new Set([
+  2560, 2580, 2630, 2640, 22300000, 22310000,
+]);
 const isLordSoulEntry = (entry) =>
   entry.category === 0x40000000 && lordSoulGoodsIds.has(Number(entry.itemId));
 const dragonBodyModels = new Set([
@@ -1767,7 +1773,7 @@ function randomizeExtractedItemLots(
       : []),
     ...bossRewardLots.map((lot) => ({
       ...lot,
-      protectedProgression: true,
+      protectedProgression: guaranteedBossProgressionLotIds.has(lot.rowId),
       bossReward: true,
       entries: (lot.entries || []).filter((entry) =>
         config.randomizeLordSouls || !isLordSoulEntry(entry)),

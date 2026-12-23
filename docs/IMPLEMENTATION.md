@@ -49,7 +49,9 @@ files; source hashes prevent applying it to a different installation state.
 - An optional progression-only item pool keeps protected progression items
   among protected progression locations
 - Independent Lordvessel and Lord Soul toggles shuffle those rewards among
-  protected progression and boss reward locations, never into ordinary pools
+  protected progression locations and guaranteed, unconditional boss rewards.
+  Conditional rewards such as the Leo Ring and random boss drops remain in the
+  ordinary item pool and cannot receive progression items in this mode.
 - Lord Soul rewards are recognized by their GoodsParam IDs rather than
   localized display text; DLC progression world lots stay vanilla when the
   progression pool is isolated
