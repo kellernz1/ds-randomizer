@@ -617,6 +617,11 @@ test("real catalog produces deterministic enemies with visibly different models"
         placement.targetModelName,
       ),
   ));
+  assert.ok(titaniteDemonBodies
+    .filter((placement) => placement.slot !== "m10_01_00_00:c2300_0000")
+    .every((placement) => placement.entityId >= 0 && placement.forceCombatActivation === true));
+  assert.notEqual(titaniteDemonBodies.find((placement) =>
+    placement.slot === "m14_01_00_00:c2300_0000")?.targetModelName, "c3530");
   const crystalButterflies = first.placements.enemies.filter(
     (placement) => placement.slot.startsWith("m17_00_00_00:c3230_"),
   );
@@ -1563,6 +1568,36 @@ test("Moonlight Butterfly remains eligible for Artorias's arena", async () => {
     entry.slot === "m12_01_00_00:c4100_0000");
   assert.equal(artorias?.targetModelName, "c3230");
   assert.equal(artorias.entityId, 1210820);
+});
+
+test("reported boss replacements retain deferred arena activation", async () => {
+  const gameCatalog = await catalog();
+  for (const [seed, slot, model, region] of [
+    ["feedback-aggro-4", "m10_01_00_00:c2250_0000", "c2232", 1012896],
+    ["feedback-aggro-9", "m15_00_00_00:c2320_0000", "c5210", 1502996],
+  ]) {
+    const result = generate({ ...defaultConfig, seed, randomizeItems: false,
+      randomizeShops: false }, { gameCatalog });
+    const boss = result.placements.bosses.find((entry) => entry.slot === slot);
+    assert.equal(boss?.targetModelName, model);
+    assert.equal(boss.activationRegionId, region);
+    assert.equal(boss.forceCombatActivation, true);
+  }
+});
+
+test("Hydras stay available but never replace the Lost Izalith bridge demon", async () => {
+  const gameCatalog = await catalog();
+  let portableHydraFound = false;
+  for (let index = 0; index < 12; index++) {
+    const result = generate({ ...defaultConfig, seed: `lost-bridge-${index}` }, { gameCatalog });
+    const bridge = result.placements.enemies.find((entry) =>
+      entry.slot === "m14_01_00_00:c2300_0000");
+    assert.ok(bridge);
+    assert.notEqual(bridge.targetModelName, "c3530");
+    portableHydraFound ||= result.placements.enemies.some((entry) =>
+      entry.targetModelName === "c3530" && entry.slot !== bridge.slot);
+  }
+  assert.equal(portableHydraFound, true);
 });
 
 test("Butterfly remains in the boss pool but never occupies either Smough phase", async () => {

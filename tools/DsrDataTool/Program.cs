@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.48";
+const string RandomizerVersion = "0.6.49";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -2425,6 +2425,18 @@ static EMEVD.Instruction IfAliveInstruction(
     return new EMEVD.Instruction(4, 0, args);
 }
 
+static EMEVD.Instruction IfWithinDistanceInstruction(
+    int conditionGroup, int entityId, int otherEntityId, float distance)
+{
+    var args = new byte[16];
+    args[0] = unchecked((byte)(sbyte)conditionGroup);
+    args[1] = 1;
+    BitConverter.GetBytes(entityId).CopyTo(args, 4);
+    BitConverter.GetBytes(otherEntityId).CopyTo(args, 8);
+    BitConverter.GetBytes(distance).CopyTo(args, 12);
+    return new EMEVD.Instruction(3, 3, args);
+}
+
 static EMEVD.Instruction IfBackreadEnabledInstruction(int entityId)
 {
     var args = new byte[12];
@@ -2960,6 +2972,36 @@ static List<PatchedFile> PatchBossNames(
             deathEvent.Instructions.Add(IfDeadInstruction(0, bridgeEntity));
             changed++;
         }
+        if (mapId == "m15_00_00_00" && mapGroup.Any(placement =>
+                placement.SlotId == "m15_00_00_00:c2320_0000" &&
+                placement.TargetModelName != "c2320"))
+        {
+            // Iron Golem's leg-break and arena-collision scripts interpret
+            // animation events from the replacement as Golem-specific signals.
+            // Keep their event IDs intact, but stop those scripts for other bosses.
+            foreach (var eventId in new[] { 11505351, 11505352, 11505353 })
+            {
+                var entry = emevd.Events.Single(eventEntry => eventEntry.ID == eventId);
+                entry.Instructions.Clear();
+                entry.Parameters.Clear();
+                entry.Instructions.Add(new EMEVD.Instruction(1000, 4, Array.Empty<object>()));
+                changed++;
+            }
+        }
+        void RemovePortableBossAction(EMEVD.Event entry, int index)
+        {
+            var entityId = BitConverter.ToInt32(entry.Instructions[index].ArgData, 0);
+            if ((mapId == "m15_00_00_00" && entityId == 1500800) ||
+                (mapId == "m10_01_00_00" && entityId == 1010700))
+            {
+                // Preserve relative skip counts in the original Taurus and
+                // Iron Golem events while removing their model-specific action.
+                entry.Parameters.RemoveAll(parameter => parameter.InstructionIndex == index);
+                entry.Instructions[index] = new EMEVD.Instruction(1001, 1, new object[] { 0 });
+            }
+            else
+                RemoveEventInstruction(entry, index, removeInstructionParameters: true);
+        }
         if (generallyPatchedEntityIds.Count > 0)
         {
             foreach (var entry in emevd.Events)
@@ -2982,10 +3024,7 @@ static List<PatchedFile> PatchBossNames(
                             BitConverter.ToInt32(instruction.ArgData, 0)) &&
                         BitConverter.ToInt32(instruction.ArgData, 4) == 0)
                         continue;
-                    RemoveEventInstruction(
-                        entry,
-                        index,
-                        removeInstructionParameters: true);
+                    RemovePortableBossAction(entry, index);
                     changed++;
                 }
             }
@@ -3004,10 +3043,7 @@ static List<PatchedFile> PatchBossNames(
                         !portableBossEntityIds.Contains(
                             BitConverter.ToInt32(instruction.ArgData, 0)))
                         continue;
-                    RemoveEventInstruction(
-                        entry,
-                        index,
-                        removeInstructionParameters: true);
+                    RemovePortableBossAction(entry, index);
                     changed++;
                 }
             }
@@ -3146,10 +3182,21 @@ static List<PatchedFile> PatchBossNames(
                         1,
                         new object[] { placement.EntityId, 1 }));
                 }
+                var parishDemon = placement.SlotId == "m10_01_00_00:c2300_0000";
                 passiveEvent.Instructions.Add(IfAttackedInstruction(
-                    0,
+                    parishDemon ? -1 : 0,
                     placement.EntityId,
                     10_000));
+                if (parishDemon)
+                {
+                    // The chamber is below a bonfire; this short 3D radius
+                    // wakes its occupant in the room without reaching the
+                    // bonfire above. A hit remains an independent trigger.
+                    passiveEvent.Instructions.Add(IfWithinDistanceInstruction(
+                        -1, placement.EntityId, 10_000, 6f));
+                    passiveEvent.Instructions.Add(new EMEVD.Instruction(0, 0,
+                        new byte[] { 0, 1, 255, 0 }));
+                }
                 passiveEvent.Instructions.Add(new EMEVD.Instruction(
                     2004,
                     2,
@@ -3271,6 +3318,27 @@ static List<PatchedFile> PatchBossNames(
                 watchdogEvent.Instructions.Add(new EMEVD.Instruction(
                     2004,
                     20,
+                    new object[] { placement.EntityId }));
+                // The arena's own startup can overwrite the first activation.
+                // Retry once when the player actually approaches or hits the
+                // boss, after the player has crossed the activation region.
+                watchdogEvent.Instructions.Add(IfAttackedInstruction(
+                    -1, placement.EntityId, 10_000));
+                watchdogEvent.Instructions.Add(IfWithinDistanceInstruction(
+                    -1, placement.EntityId, 10_000, 12f));
+                watchdogEvent.Instructions.Add(IfAliveInstruction(1, placement.EntityId));
+                watchdogEvent.Instructions.Add(new EMEVD.Instruction(0, 0,
+                    new byte[] { 1, 1, 255, 0 }));
+                watchdogEvent.Instructions.Add(new EMEVD.Instruction(0, 0,
+                    new byte[] { 0, 1, 1, 0 }));
+                watchdogEvent.Instructions.Add(ClearSpecialStandbyInstruction(placement.EntityId));
+                watchdogEvent.Instructions.Add(new EMEVD.Instruction(2004, 2,
+                    new object[] { placement.EntityId, 6 }));
+                watchdogEvent.Instructions.Add(new EMEVD.Instruction(2004, 1,
+                    new object[] { placement.EntityId, 1 }));
+                watchdogEvent.Instructions.Add(new EMEVD.Instruction(2004, 16,
+                    new object[] { placement.EntityId }));
+                watchdogEvent.Instructions.Add(new EMEVD.Instruction(2004, 20,
                     new object[] { placement.EntityId }));
                 watchdogEvent.Instructions.Add(IfDeadInstruction(
                     0,
@@ -3482,10 +3550,11 @@ static List<PatchedFile> PatchBossNames(
                     combatEvent.Instructions.Add(
                         IfEventFlagEnabledInstruction(0, 11810000));
                 }
-                if (placement.TargetModelName is "c2670" or "c2680")
+                if (placement.TargetModelName is "c2670" or "c2680" ||
+                    placement.SlotId.Contains(":c2300_", StringComparison.Ordinal))
                 {
                     // AI changes sent before a distant character is streamed
-                    // in can be lost. Wake ghosts once their backread exists.
+                    // in can be lost. Wake it once its backread exists.
                     combatEvent.Instructions.Add(
                         IfBackreadEnabledInstruction(placement.EntityId));
                 }
@@ -3527,6 +3596,24 @@ static List<PatchedFile> PatchBossNames(
                     2004,
                     20,
                     new object[] { placement.EntityId }));
+                if (IsBossModel(placement.TargetModelName))
+                {
+                    // If a transplanted boss stays idle after map scripts
+                    // override startup, the first surviving hit retries its AI.
+                    combatEvent.Instructions.Add(IfAttackedInstruction(1, placement.EntityId, 10_000));
+                    combatEvent.Instructions.Add(IfAliveInstruction(1, placement.EntityId));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(0, 0,
+                        new byte[] { 0, 1, 1, 0 }));
+                    combatEvent.Instructions.Add(ClearSpecialStandbyInstruction(placement.EntityId));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 2,
+                        new object[] { placement.EntityId, 6 }));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 1,
+                        new object[] { placement.EntityId, 1 }));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 16,
+                        new object[] { placement.EntityId }));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 20,
+                        new object[] { placement.EntityId }));
+                }
                 combatEvent.Instructions.Add(IfDeadInstruction(
                     0,
                     placement.EntityId));
@@ -3811,6 +3898,18 @@ static List<PatchedFile> PatchBossNames(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         emevd.Write(outputPath);
         var verification = EMEVD.Read(outputPath);
+        if (mapId == "m15_00_00_00" && mapGroup.Any(placement =>
+                placement.SlotId == "m15_00_00_00:c2320_0000" &&
+                placement.TargetModelName != "c2320"))
+        {
+            foreach (var eventId in new[] { 11505351, 11505352, 11505353 })
+            {
+                var entry = verification.Events.Single(value => value.ID == eventId);
+                if (entry.Instructions.Count != 1 || entry.Instructions[0].Bank != 1000 ||
+                    entry.Instructions[0].ID != 4)
+                    throw new InvalidDataException($"Iron Golem-specific event {eventId} remained active.");
+            }
+        }
         if (mapId == "m16_00_00_00")
         {
             var disabledWisps = disabledMapPlacements
@@ -4024,12 +4123,13 @@ static List<PatchedFile> PatchBossNames(
                 var passiveEvent = verification.Events.Single(entry =>
                     entry.ID == eventId);
                 var attackedIndex = placement.HoldAiUntilAttacked ? 3 : 4;
-                var allegianceIndex = attackedIndex + 1;
-                var standbyIndex = attackedIndex + 2;
-                var clearTargetIndex = attackedIndex + 3;
-                var enableAiIndex = attackedIndex + 4;
-                var replanIndex = attackedIndex + 5;
-                var deadIndex = attackedIndex + 6;
+                var parishDemon = placement.SlotId == "m10_01_00_00:c2300_0000";
+                var allegianceIndex = attackedIndex + (parishDemon ? 3 : 1);
+                var standbyIndex = allegianceIndex + 1;
+                var clearTargetIndex = allegianceIndex + 2;
+                var enableAiIndex = allegianceIndex + 3;
+                var replanIndex = allegianceIndex + 4;
+                var deadIndex = allegianceIndex + 5;
                 if (passiveEvent.RestBehavior !=
                         EMEVD.Event.RestBehaviorType.Restart ||
                     passiveEvent.Instructions.Count != deadIndex + 1 ||
@@ -4060,11 +4160,19 @@ static List<PatchedFile> PatchBossNames(
                           passiveEvent.Instructions[3].ArgData, 4) != 1)) ||
                     passiveEvent.Instructions[attackedIndex].Bank != 4 ||
                     passiveEvent.Instructions[attackedIndex].ID != 1 ||
+                    passiveEvent.Instructions[attackedIndex].ArgData[0] != (parishDemon ? 255 : 0) ||
                     BitConverter.ToInt32(
                         passiveEvent.Instructions[attackedIndex].ArgData, 4) !=
                         placement.EntityId ||
                     BitConverter.ToInt32(
                         passiveEvent.Instructions[attackedIndex].ArgData, 8) != 10_000 ||
+                    (parishDemon &&
+                     (passiveEvent.Instructions[attackedIndex + 1].Bank != 3 ||
+                      passiveEvent.Instructions[attackedIndex + 1].ID != 3 ||
+                      passiveEvent.Instructions[attackedIndex + 1].ArgData[0] != 255 ||
+                      BitConverter.ToSingle(passiveEvent.Instructions[attackedIndex + 1].ArgData, 12) != 6f ||
+                      !passiveEvent.Instructions[attackedIndex + 2].ArgData.SequenceEqual(
+                          new byte[] { 0, 1, 255, 0 }))) ||
                     passiveEvent.Instructions[allegianceIndex].Bank != 2004 ||
                     passiveEvent.Instructions[allegianceIndex].ID != 2 ||
                     BitConverter.ToInt32(
@@ -4168,7 +4276,7 @@ static List<PatchedFile> PatchBossNames(
                     entry.ID == watchdogEventId);
                 if (watchdog.RestBehavior !=
                         EMEVD.Event.RestBehaviorType.Restart ||
-                    watchdog.Instructions.Count != 8 ||
+                    watchdog.Instructions.Count != 18 ||
                     watchdog.Instructions[0].Bank != 3 ||
                     watchdog.Instructions[0].ID != 2 ||
                     BitConverter.ToInt32(
@@ -4193,9 +4301,16 @@ static List<PatchedFile> PatchBossNames(
                     watchdog.Instructions[6].Bank != 2004 ||
                     watchdog.Instructions[6].ID != 20 ||
                     watchdog.Instructions[7].Bank != 4 ||
-                    watchdog.Instructions[7].ID != 0 ||
+                    watchdog.Instructions[7].ID != 1 ||
+                    watchdog.Instructions[8].Bank != 3 ||
+                    watchdog.Instructions[8].ID != 3 ||
+                    BitConverter.ToSingle(watchdog.Instructions[8].ArgData, 12) != 12f ||
+                    !watchdog.Instructions[10].ArgData.SequenceEqual(new byte[] { 1, 1, 255, 0 }) ||
+                    !watchdog.Instructions[11].ArgData.SequenceEqual(new byte[] { 0, 1, 1, 0 }) ||
+                    watchdog.Instructions[17].Bank != 4 ||
+                    watchdog.Instructions[17].ID != 0 ||
                     BitConverter.ToInt32(
-                        watchdog.Instructions[7].ArgData, 4) !=
+                        watchdog.Instructions[17].ArgData, 4) !=
                         placement.EntityId ||
                     !IsInitialized(watchdogEventId))
                 {
@@ -4393,21 +4508,23 @@ static List<PatchedFile> PatchBossNames(
                      combatEvent.Instructions[0].ArgData[1] != 1 ||
                      BitConverter.ToInt32(combatEvent.Instructions[0].ArgData, 4) != 11810000))
                     throw new InvalidDataException("Asylum revisit combat guard did not persist.");
-                var ghostOffset = placement.TargetModelName is "c2670" or "c2680" ? 1 : 0;
-                if (ghostOffset == 1 &&
+                var backreadOffset = placement.TargetModelName is "c2670" or "c2680" ||
+                    placement.SlotId.Contains(":c2300_", StringComparison.Ordinal) ? 1 : 0;
+                if (backreadOffset == 1 &&
                     (combatEvent.Instructions.Count <= revisitOffset ||
                      combatEvent.Instructions[revisitOffset].Bank != 4 ||
                      combatEvent.Instructions[revisitOffset].ID != 7 ||
                      BitConverter.ToInt32(combatEvent.Instructions[revisitOffset].ArgData, 4) != placement.EntityId ||
                      combatEvent.Instructions[revisitOffset].ArgData[8] != 1))
-                    throw new InvalidDataException("Ghost combat backread guard did not persist.");
-                var instructions = combatEvent.Instructions.Skip(revisitOffset + ghostOffset).ToList();
+                    throw new InvalidDataException("Combat backread guard did not persist.");
+                var instructions = combatEvent.Instructions.Skip(revisitOffset + backreadOffset).ToList();
                 var mimicOffset = placement.TargetModelName == "c2780" ? 2 : 0;
+                var bossRetryOffset = IsBossModel(placement.TargetModelName) ? 8 : 0;
                 var chestMimicReward =
                     placement.ChestMimic && placement.AwardItemLotId.HasValue;
                 var expectedRestBehavior = EMEVD.Event.RestBehaviorType.Restart;
                 var expectedInstructionCount =
-                    6 + mimicOffset + (chestMimicReward ? 3 : 0);
+                    6 + mimicOffset + bossRetryOffset + (chestMimicReward ? 3 : 0);
                 var invalidChestMimicReward = chestMimicReward &&
                     (instructions.Count < 3 ||
                      instructions[^3].Bank != 2003 ||
@@ -4446,8 +4563,14 @@ static List<PatchedFile> PatchBossNames(
                     instructions[3 + mimicOffset].ID != 16 ||
                     instructions[4 + mimicOffset].Bank != 2004 ||
                     instructions[4 + mimicOffset].ID != 20 ||
-                    instructions[5 + mimicOffset].Bank != 4 ||
-                    instructions[5 + mimicOffset].ID != 0 ||
+                    (bossRetryOffset > 0 &&
+                     (instructions[5 + mimicOffset].Bank != 4 ||
+                      instructions[5 + mimicOffset].ID != 1 ||
+                      instructions[6 + mimicOffset].Bank != 4 ||
+                      instructions[6 + mimicOffset].ID != 0 ||
+                      !instructions[7 + mimicOffset].ArgData.SequenceEqual(new byte[] { 0, 1, 1, 0 }))) ||
+                    instructions[5 + mimicOffset + bossRetryOffset].Bank != 4 ||
+                    instructions[5 + mimicOffset + bossRetryOffset].ID != 0 ||
                     !IsInitialized(eventId))
                 {
                     throw new InvalidDataException(

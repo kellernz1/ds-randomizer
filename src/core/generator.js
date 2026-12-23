@@ -576,7 +576,8 @@ function buildDragonPlan(config, catalog) {
             : {
                 compatibility: "dragon-only-group-permutation",
                 linkedDragonGroup: target.id,
-                ...(forceCombatActivationModels.has(sourceBody.modelName)
+                ...(forceCombatActivationModels.has(sourceBody.modelName) ||
+                targetBody.modelName === "c2300"
                   ? {
                       // Some dragon slots have no event entity ID. Give the
                       // replacement one so its combat activation event can
@@ -2067,12 +2068,15 @@ function shuffledWithoutNativeTitaniteDemon(rng, values) {
     if (shuffled.every((value, index) => {
       const targetModel = values[index].bodies[0]?.modelName;
       const sourceModel = value.bodies[0]?.modelName;
-      return targetModel !== "c2300" || sourceModel !== "c2300";
+      const lostIzalithBridge = values[index].bodies[0]?.id ===
+        "m14_01_00_00:c2300_0000";
+      return (targetModel !== "c2300" || sourceModel !== "c2300") &&
+        !(lostIzalithBridge && sourceModel === "c3530");
     })) {
       return shuffled;
     }
   }
-  throw new Error("Could not keep Titanite Demons out of native Titanite Demon slots.");
+  throw new Error("Could not create a compatible Titanite Demon permutation.");
 }
 
 function shuffledWithoutDlcRestrictedItems(rng, values) {
