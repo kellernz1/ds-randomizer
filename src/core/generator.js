@@ -378,6 +378,7 @@ function enemyPlacement(config, target, source, scaledNpcParamId, extra = {}) {
     scaledNpcParamId:
       (config.enemyScaling === "vanilla" || !changed) &&
       extra.makeTangible !== true &&
+      extra.removeSkeletonRevival !== true &&
       !requiresTeamOverride &&
       !(config.randomizeEnemyDrops && changed)
         ? null
@@ -1279,12 +1280,19 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
     const requiresCombatEvent =
       forceCombatActivationModels.has(replacement.modelName) ||
       darkrootButterflyPath;
+    // Necromancer-linked skeletons use a resurrection SpEffect that ordinary
+    // replacements cannot finish. It must not travel with either side when a
+    // skeleton and a different model exchange locations.
+    const removeSkeletonRevival = slot.modelName !== replacement.modelName &&
+      (["c2900", "c2910"].includes(slot.modelName) ||
+       ["c2900", "c2910"].includes(replacement.modelName));
     const assignedEntityId =
       (passiveUntilAttacked || requiresCombatEvent) && slot.entityId < 0
         ? 16_099_000 + index
         : slot.entityId;
     return enemyPlacement(config, slot, replacement, 9_100_000 + index, {
       entityId: assignedEntityId,
+      ...(removeSkeletonRevival ? { removeSkeletonRevival: true } : {}),
       ...(config.enemyScaling === "area" && changed
         ? {
             nativeHealthFactor: Math.max(0.5, Math.min(2,

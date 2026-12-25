@@ -158,6 +158,7 @@ test("real catalog produces deterministic enemies with visibly different models"
       (placement) =>
         placement.scaledNpcParamId === null ||
         placement.makeTangible === true ||
+        placement.removeSkeletonRevival === true ||
         placement.initialTeamType !== undefined,
     ),
   );
@@ -714,6 +715,24 @@ test("real catalog produces deterministic enemies with visibly different models"
   assert.ok(
     humanitySlots.every((slot) => placementsBySlot.has(slot.id)),
   );
+});
+
+test("Pisaca in a necromancer skeleton slot cannot inherit resurrection", async () => {
+  const gameCatalog = await catalog();
+  for (const enemyScaling of ["area", "vanilla"]) {
+    const result = generate({ ...defaultConfig, seed: "catacomb-pisaca-49",
+      enemyScaling, randomizeItems: false, randomizeShops: false }, { gameCatalog });
+    const pisaca = result.placements.enemies.find((entry) =>
+      entry.slot === "m13_00_00_00:c2900_0000");
+    assert.equal(pisaca?.targetModelName, "c3330");
+    assert.equal(pisaca.sourceNpcParamId, 290020);
+    assert.equal(pisaca.removeSkeletonRevival, true);
+    assert.ok(Number.isInteger(pisaca.scaledNpcParamId));
+    assert.equal(pisaca.entityId, 1300000);
+    assert.ok(result.placements.enemies
+      .filter((entry) => entry.modelName === "c2900" && entry.targetModelName === "c2900")
+      .every((entry) => entry.removeSkeletonRevival !== true));
+  }
 });
 
 test("friendly NPC and human-character slots are never randomized", async () => {

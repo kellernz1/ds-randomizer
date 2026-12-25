@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.51";
+const string RandomizerVersion = "0.6.52";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -1244,6 +1244,8 @@ static PatchReport PatchEnemies(
                     enemyGroup.ValueKind == JsonValueKind.String,
                 element.TryGetProperty("makeTangible", out var tangible) &&
                     tangible.ValueKind == JsonValueKind.True,
+                element.TryGetProperty("removeSkeletonRevival", out var removeSkeletonRevival) &&
+                    removeSkeletonRevival.ValueKind == JsonValueKind.True,
                 element.TryGetProperty(
                         "preventInvisibility", out var preventInvisibility) &&
                     preventInvisibility.ValueKind == JsonValueKind.True,
@@ -2729,6 +2731,12 @@ static List<PatchedFile> PatchBossNames(
         .Concat(catalog.BossSlots)
         .DistinctBy(slot => slot.Id)
         .ToDictionary(slot => slot.Id);
+    var replacedRevivalSkeletons = allEnemyPlacements.Where(placement =>
+        placement.RemoveSkeletonRevival && placement.EntityId >= 0 &&
+        placement.MapId is "m13_00_00_00" or "m13_01_00_00" &&
+        slotsById.TryGetValue(placement.SlotId, out var slot) &&
+        slot.ModelName is "c2900" or "c2910" &&
+        slot.ModelName != placement.TargetModelName).ToList();
     var modelSpecificPlacements = allEnemyPlacements
         .Where(placement =>
             placement.EntityId >= 0 &&
@@ -2754,6 +2762,7 @@ static List<PatchedFile> PatchBossNames(
         .Concat(forceCombatPlacements.Select(placement => placement.MapId))
         .Concat(modelSpecificPlacements.Select(placement => placement.MapId))
         .Concat(portableBossPlacements.Select(placement => placement.MapId))
+        .Concat(replacedRevivalSkeletons.Select(placement => placement.MapId))
         .Concat(recoveryFlagRemaps.Count > 0
             ? new[] { "m10_02_00_00" }
             : Array.Empty<string>())
@@ -2832,13 +2841,43 @@ static List<PatchedFile> PatchBossNames(
         var sourceRecord = catalog.SourceFiles.SingleOrDefault(source =>
             source.Path.Equals(relativeSource, StringComparison.OrdinalIgnoreCase));
         if (sourceRecord == null)
+        {
+            if (replacedRevivalSkeletons.Any(placement => placement.MapId == mapId))
+                throw new InvalidDataException($"Skeleton revival event file is missing from the catalog: {mapId}.");
             continue;
+        }
         var sourcePath = Path.Combine(
             gameDirectory, relativeSource.Replace('/', Path.DirectorySeparatorChar));
         AssertHash(sourcePath, sourceRecord.Sha256, $"Event {mapId} changed after extraction");
 
         var emevd = EMEVD.Read(sourcePath);
         var changed = 0;
+        var incompatibleRevivalEntities = replacedRevivalSkeletons
+            .Where(placement => placement.MapId == mapId)
+            .Select(placement => placement.EntityId).ToHashSet();
+        if (incompatibleRevivalEntities.Count > 0)
+        {
+            foreach (var entry in emevd.Events)
+            {
+                for (var index = 0; index < entry.Instructions.Count; index++)
+                {
+                    var instruction = entry.Instructions[index];
+                    if (instruction.Bank != 2000 || instruction.ID != 0 || instruction.ArgData.Length < 12)
+                        continue;
+                    var eventId = BitConverter.ToInt32(instruction.ArgData, 4);
+                    // Catacombs: (necromancer, skeleton); Nito arena: (skeleton).
+                    var entityOffset = mapId == "m13_00_00_00" && eventId == 11305100 ? 12 :
+                        mapId == "m13_01_00_00" && eventId == 11315350 ? 8 : -1;
+                    if (entityOffset < 0 || instruction.ArgData.Length < entityOffset + 4 ||
+                        !incompatibleRevivalEntities.Contains(BitConverter.ToInt32(instruction.ArgData, entityOffset)))
+                        continue;
+                    // Keep the instruction count and skip targets unchanged.
+                    entry.Parameters.RemoveAll(parameter => parameter.InstructionIndex == index);
+                    entry.Instructions[index] = new EMEVD.Instruction(1001, 1, new object[] { 0 });
+                    changed++;
+                }
+            }
+        }
         if (mapId == "m16_00_00_00")
         {
             var disabledWisps = disabledMapPlacements
@@ -4099,6 +4138,30 @@ static List<PatchedFile> PatchBossNames(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         emevd.Write(outputPath);
         var verification = EMEVD.Read(outputPath);
+        if (incompatibleRevivalEntities.Count > 0)
+        {
+            IEnumerable<int> RevivalTargets(EMEVD file) => file.Events
+                .SelectMany(entry => entry.Instructions)
+                .Where(instruction => instruction.Bank == 2000 && instruction.ID == 0 &&
+                    instruction.ArgData.Length >= 12)
+                .Select(instruction =>
+                {
+                    var eventId = BitConverter.ToInt32(instruction.ArgData, 4);
+                    var offset = mapId == "m13_00_00_00" && eventId == 11305100 ? 12 :
+                        mapId == "m13_01_00_00" && eventId == 11315350 ? 8 : -1;
+                    return offset >= 0 && instruction.ArgData.Length >= offset + 4
+                        ? BitConverter.ToInt32(instruction.ArgData, offset) : -1;
+                })
+                .Where(entity => entity >= 0);
+            var originalTargets = RevivalTargets(EMEVD.Read(sourcePath)).ToLookup(entity => entity);
+            var actualTargets = RevivalTargets(verification).ToLookup(entity => entity);
+            foreach (var group in originalTargets)
+            {
+                var expected = incompatibleRevivalEntities.Contains(group.Key) ? 0 : group.Count();
+                if (actualTargets[group.Key].Count() != expected)
+                    throw new InvalidDataException($"Skeleton revival event mismatch for {group.Key} in {mapId}.");
+            }
+        }
         if (mapId == "m15_00_00_00" && mapGroup.Any(placement =>
                 placement.SlotId == "m15_00_00_00:c2320_0000" &&
                 placement.TargetModelName != "c2320"))
@@ -5909,12 +5972,16 @@ static GameParamPatchResult? PatchGameParam(
                           IsNpcAreaScalingSpEffectField(
                               cell.Def.InternalName))))
             {
+                var sourceEffect = GetCellInt(source, cell.Def.InternalName);
                 AssertCell(
                     scaled,
                     cell.Def.InternalName,
-                    GetCellInt(source, cell.Def.InternalName));
+                    placement.RemoveSkeletonRevival && sourceEffect == 5451 ? 0 : sourceEffect);
             }
         }
+        if (placement.RemoveSkeletonRevival && scaled.Cells.Any(cell =>
+                IsNpcSpEffectField(cell.Def.InternalName) && Convert.ToInt32(cell.Value) == 5451))
+            throw new InvalidDataException($"Skeleton revival effect remained on {placement.SlotId}.");
         if (HasEarlyBossPoiseOverride(placement))
         {
             AssertCell(
@@ -6118,6 +6185,12 @@ static void AddScaledNpcRows(PARAM npcParam, List<PatchPlacement> placements)
                             Math.Round(GetCellInt(source, field) * ratio), 0, ushort.MaxValue));
                     }
             }
+        }
+        if (placement.RemoveSkeletonRevival)
+        {
+            foreach (var cell in scaled.Cells.Where(cell =>
+                         IsNpcSpEffectField(cell.Def.InternalName) && Convert.ToInt32(cell.Value) == 5451))
+                SetCell(scaled, cell.Def.InternalName, 0);
         }
         if (HasEarlyBossPoiseOverride(placement))
         {
@@ -7311,6 +7384,7 @@ record PatchPlacement(
     int? InitialTeamType,
     bool LinkedEnemyGroup,
     bool MakeTangible,
+    bool RemoveSkeletonRevival,
     bool PreventInvisibility,
     string Scaling,
     float? NativeHealthFactor,

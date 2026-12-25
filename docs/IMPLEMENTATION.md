@@ -144,6 +144,9 @@ files; source hashes prevent applying it to a different installation state.
   tutorial-specific passive-until-attacked behavior.
 - Male Ghost, Female Ghost, and Pisaca replacements use their canonical active
   combat brains instead of area-dependent ambush/defensive AI variants.
+- Incompatible replacements for necromancer-linked skeletons do not inherit
+  the skeleton resurrection effect or its parameterized immortality event.
+  Other skeletons retain their original necromancer-linked events.
 - Male and Female Ghost replacements receive per-placement `NpcParam` clones
   with `isGhost` disabled in every area, including New Londo, so they are
   vulnerable without a Transient Curse.
