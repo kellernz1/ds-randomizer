@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.50";
+const string RandomizerVersion = "0.6.51";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -995,6 +995,32 @@ static bool IsBossModel(string modelName) => modelName is
     "c5260" or "c5270" or "c5271" or "c5280" or "c5290" or "c5320" or
     "c5350" or "c5351" or "c5370" or "c5390";
 
+static bool IsSkeletonModel(string modelName) => modelName is
+    "c2900" or "c2910" or "c2920" or "c2930" or "c2940" or "c2950" or "c2960";
+
+static bool NeedsButterflyRecovery(PatchPlacement placement) =>
+    placement.TargetModelName == "c3230" && placement.PortableBossSanitization &&
+    placement.EntityId >= 0 && placement.GroundX.HasValue &&
+    placement.GroundY.HasValue && placement.GroundZ.HasValue;
+
+static int FindButterflyRecoveryRegionBase(MSB1 msb, string mapId, int count)
+{
+    if (count == 0) return 0;
+    var area = int.Parse(mapId.Substring(1, 2));
+    var block = int.Parse(mapId.Substring(4, 2));
+    var start = area * 100_000 + block * 10_000 + 2_000;
+    var existing = msb.Regions.GetEntries().Select(region => region.EntityID).ToHashSet();
+    for (var offset = 0; offset <= 1000 - count * 2; offset++)
+    {
+        var candidate = start + offset;
+        if (Enumerable.Range(0, count * 2).All(step =>
+                !existing.Contains(candidate + step) &&
+                (candidate + step) % 10_000 is not (2980 or 2981)))
+            return candidate;
+    }
+    throw new InvalidDataException($"No free Butterfly recovery region range in {mapId}.");
+}
+
 static bool IsEarlyBossArenaSlot(string slotId) => slotId is
     "m10_01_00_00:c2240_0000" or // Taurus Demon
     "m10_01_00_00:c2250_0000" or // Capra Demon
@@ -1492,6 +1518,40 @@ static PatchReport PatchEnemies(
         }
 
         var msb = MSB1.Read(sourcePath);
+        var butterflyRecovery = mapGroup.Where(NeedsButterflyRecovery)
+            .OrderBy(placement => placement.EntityId).ToArray();
+        var butterflyRecoveryBase = FindButterflyRecoveryRegionBase(msb, mapGroup.Key, butterflyRecovery.Length);
+        for (var i = 0; i < butterflyRecovery.Length; i++)
+        {
+            var placement = butterflyRecovery[i];
+            var anchor = new System.Numerics.Vector3(
+                placement.GroundX!.Value, placement.GroundY!.Value, placement.GroundZ!.Value);
+            if (placement.ActivationWarpRegionId.HasValue)
+            {
+                var destination = msb.Regions.GetEntries().Single(region =>
+                    region.EntityID == placement.ActivationWarpRegionId.Value);
+                anchor = destination.Position + new System.Numerics.Vector3(0, 3f, 0);
+            }
+            var floorRegion = butterflyRecoveryBase + i * 2;
+            var returnRegion = floorRegion + 1;
+            if (msb.Regions.GetEntries().Any(region => region.EntityID == floorRegion || region.EntityID == returnRegion))
+                throw new InvalidDataException("Butterfly recovery region ID is already in use.");
+            // A broad recovery volume below the encounter catches a fall
+            // before the normal kill plane; the return point is the same
+            // arena spawn used by the replacement.
+            msb.Regions.Add(new MSB1.Region
+            {
+                Name = $"Randomizer_Butterfly_Fall_{i}", EntityID = floorRegion,
+                Shape = new MSB.Shape.Box { Width = 1000f, Height = 8f, Depth = 1000f },
+                Position = anchor - new System.Numerics.Vector3(0, 10f, 0),
+            });
+            msb.Regions.Add(new MSB1.Region
+            {
+                Name = $"Randomizer_Butterfly_Home_{i}", EntityID = returnRegion,
+                Shape = new MSB.Shape.Point(), Position = anchor,
+                Rotation = new System.Numerics.Vector3(0, placement.GroundRotationY ?? 0, 0),
+            });
+        }
         var artoriasButterfly = mapGroup.Any(placement =>
             placement.SlotId == "m12_01_00_00:c4100_0000" &&
             placement.TargetModelName == "c3230");
@@ -1747,6 +1807,13 @@ static PatchReport PatchEnemies(
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         msb.Write(outputPath);
         var verification = MSB1.Read(outputPath);
+        for (var i = 0; i < butterflyRecovery.Length; i++)
+        {
+            var floor = verification.Regions.GetEntries().SingleOrDefault(region => region.EntityID == butterflyRecoveryBase + i * 2);
+            var home = verification.Regions.GetEntries().SingleOrDefault(region => region.EntityID == butterflyRecoveryBase + i * 2 + 1);
+            if (floor?.Shape is not MSB.Shape.Box || home?.Shape is not MSB.Shape.Point)
+                throw new InvalidDataException("Butterfly fall recovery regions did not persist.");
+        }
         if (artoriasButterfly)
         {
             var bounds = verification.Regions.GetEntries().SingleOrDefault(region => region.EntityID == 1212980);
@@ -2597,6 +2664,27 @@ static List<PatchedFile> PatchBossNames(
             placement.EntityId >= 0 &&
             GetBossNameId(placement.TargetModelName).HasValue)
         .ToList();
+    var lordClaimFlags = new Dictionary<int, int>();
+    if (namedBossPlacements.Any(placement => placement.SlotId is
+        "m13_01_00_00:c5220_0000" or "m14_01_00_00:c5401_0000" or
+        "m16_00_00_00:c5390_0000" or "m17_00_00_00:c5290_0001"))
+    {
+        var paramBinder = BND3.Read(Path.Combine(gameDirectory, "param", "GameParam", "GameParam.parambnd.dcx"));
+        var definitions = BND3.Read(Path.Combine(gameDirectory, "paramdef", "paramdef.paramdefbnd.dcx"))
+            .Files.Select(file => PARAMDEF.Read(file.Bytes)).ToList();
+        var itemLots = PARAM.Read(paramBinder.Files.Single(file =>
+            file.Name.EndsWith("ItemLotParam.param", StringComparison.OrdinalIgnoreCase)).Bytes);
+        ApplyCompatibleParamdef(itemLots, definitions);
+        foreach (var lotId in new[] { 2560, 2580, 2630, 2640 })
+        {
+            var row = itemLots.Rows.Single(entry => entry.ID == lotId);
+            var claimFlag = GetCellInt(row, "getItemFlagId", -1);
+            if (claimFlag <= 0 || lordClaimFlags.Values.Contains(claimFlag) ||
+                itemLots.Rows.Count(entry => GetCellInt(entry, "getItemFlagId", -1) == claimFlag) != 1)
+                throw new InvalidDataException($"Lord reward lot {lotId} lacks a unique acquisition flag.");
+            lordClaimFlags[lotId] = claimFlag;
+        }
+    }
     var passivePlacements = allEnemyPlacements
         .Where(placement =>
             placement.PassiveUntilAttacked &&
@@ -2677,6 +2765,16 @@ static List<PatchedFile> PatchBossNames(
         var mapGroup = namedBossPlacements
             .Where(placement => placement.MapId == mapId)
             .ToList();
+        var butterflyRecoveryMap = mapGroup.Where(NeedsButterflyRecovery)
+            .OrderBy(placement => placement.EntityId).ToArray();
+        var butterflyRecoveryBase = butterflyRecoveryMap.Length > 0
+            ? FindButterflyRecoveryRegionBase(
+                MSB1.Read(ResolveGamePath(gameDirectory, $"map/MapStudio/{mapId}.msb")),
+                mapId, butterflyRecoveryMap.Length)
+            : 0;
+        var butterflyReturnRegions = butterflyRecoveryMap
+            .Select((placement, index) => (placement.EntityId, Region: butterflyRecoveryBase + index * 2 + 1))
+            .ToDictionary(entry => entry.EntityId, entry => entry.Region);
         var passiveMapPlacements = passivePlacements
             .Where(placement => placement.MapId == mapId)
             .ToList();
@@ -2798,6 +2896,20 @@ static List<PatchedFile> PatchBossNames(
             mapId == "m14_00_00_00" &&
             portableBossPlacements.Any(placement =>
                 placement.MapId == mapId && placement.EntityId == 1400800);
+        var wakeSecondGargoyle = mapId == "m10_01_00_00" &&
+            mapGroup.Any(placement => placement.SlotId == "m10_01_00_00:c5350_0000" &&
+                placement.TargetModelName != "c5350");
+        var lordReward = mapId switch
+        {
+            "m13_01_00_00" => (Slot: "m13_01_00_00:c5220_0000", BossFlag: 7, Lot: 2560),
+            "m14_01_00_00" => (Slot: "m14_01_00_00:c5401_0000", BossFlag: 10, Lot: 2580),
+            "m16_00_00_00" => (Slot: "m16_00_00_00:c5390_0000", BossFlag: 13, Lot: 2630),
+            "m17_00_00_00" => (Slot: "m17_00_00_00:c5290_0001", BossFlag: 14, Lot: 2640),
+            _ => (Slot: "", BossFlag: 0, Lot: 0),
+        };
+        var recoverLordReward = lordReward.Lot != 0 &&
+            mapGroup.Any(placement => placement.SlotId == lordReward.Slot);
+        var lordClaimFlag = recoverLordReward ? lordClaimFlags[lordReward.Lot] : 0;
         if (protectQuelaagFireKeeper)
         {
             // Quelaag's entrance cutscene temporarily disables the Daughter
@@ -2834,7 +2946,10 @@ static List<PatchedFile> PatchBossNames(
             visiblePriscillaMapPlacements.Count +
             disabledMapPlacements.Count +
             forceCombatMapPlacements.Count +
+            butterflyRecoveryMap.Length +
             (protectQuelaagFireKeeper ? 1 : 0) +
+            (wakeSecondGargoyle ? 1 : 0) +
+            (recoverLordReward ? 1 : 0) +
             (mapId == "m12_01_00_00" && mapGroup.Any(placement =>
                 placement.SlotId == "m12_01_00_00:c4100_0000" &&
                 placement.TargetModelName == "c3230") ? 1 : 0) +
@@ -2867,6 +2982,12 @@ static List<PatchedFile> PatchBossNames(
                 placement => placement.ActivationWarpRegionId!.Value);
         bool IsDeferredWarpInstruction(EMEVD.Instruction instruction)
         {
+            if (instruction.Bank == 2004 && instruction.ArgData.Length >= 8 &&
+                butterflyReturnRegions.TryGetValue(BitConverter.ToInt32(instruction.ArgData, 0), out var butterflyHome) &&
+                ((instruction.ID == 41 && instruction.ArgData.Length >= 12 &&
+                  BitConverter.ToInt32(instruction.ArgData, 8) == butterflyHome) ||
+                 (instruction.ID == 13 && BitConverter.ToInt32(instruction.ArgData, 4) == butterflyHome)))
+                return true;
             if (mapId == "m12_01_00_00" &&
                 mapGroup.Any(placement => placement.SlotId == "m12_01_00_00:c4100_0000" &&
                     placement.TargetModelName == "c3230") &&
@@ -3135,8 +3256,9 @@ static List<PatchedFile> PatchBossNames(
             staticBridgeMapPlacements.Count > 0 ||
             disabledMapPlacements.Count > 0 ||
             forceCombatMapPlacements.Count > 0 ||
+            butterflyRecoveryMap.Length > 0 ||
             visiblePriscillaMapPlacements.Count > 0 ||
-            protectQuelaagFireKeeper)
+            protectQuelaagFireKeeper || wakeSecondGargoyle || recoverLordReward)
         {
             var constructor = emevd.Events.Single(entry => entry.ID == 0);
             var nextCustomEventId = customEventBase;
@@ -3551,6 +3673,7 @@ static List<PatchedFile> PatchBossNames(
                         IfEventFlagEnabledInstruction(0, 11810000));
                 }
                 if (placement.TargetModelName is "c2670" or "c2680" ||
+                    IsSkeletonModel(placement.TargetModelName) ||
                     placement.SlotId.Contains(":c2300_", StringComparison.Ordinal))
                 {
                     // AI changes sent before a distant character is streamed
@@ -3614,6 +3737,22 @@ static List<PatchedFile> PatchBossNames(
                     combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 20,
                         new object[] { placement.EntityId }));
                 }
+                else if (IsSkeletonModel(placement.TargetModelName))
+                {
+                    // The destination's own startup can still overwrite the
+                    // first wake-up after streaming. Retry once when the
+                    // player is nearby or hits this active skeleton.
+                    combatEvent.Instructions.Add(IfAttackedInstruction(-1, placement.EntityId, 10_000));
+                    combatEvent.Instructions.Add(IfWithinDistanceInstruction(-1, placement.EntityId, 10_000, 8f));
+                    combatEvent.Instructions.Add(IfAliveInstruction(1, placement.EntityId));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(0, 0, new byte[] { 1, 1, 255, 0 }));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(0, 0, new byte[] { 0, 1, 1, 0 }));
+                    combatEvent.Instructions.Add(ClearSpecialStandbyInstruction(placement.EntityId));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 2, new object[] { placement.EntityId, 6 }));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 1, new object[] { placement.EntityId, 1 }));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 16, new object[] { placement.EntityId }));
+                    combatEvent.Instructions.Add(new EMEVD.Instruction(2004, 20, new object[] { placement.EntityId }));
+                }
                 combatEvent.Instructions.Add(IfDeadInstruction(
                     0,
                     placement.EntityId));
@@ -3635,6 +3774,33 @@ static List<PatchedFile> PatchBossNames(
                         Array.Empty<object>()));
                 }
                 RegisterCustomEvent(combatEvent);
+            }
+            for (var i = 0; i < butterflyRecoveryMap.Length; i++)
+            {
+                var placement = butterflyRecoveryMap[i];
+                var recovery = new EMEVD.Event(nextCustomEventId++, EMEVD.Event.RestBehaviorType.Restart);
+                recovery.Instructions.Add(IfBackreadEnabledInstruction(placement.EntityId));
+                recovery.Instructions.Add(new EMEVD.Instruction(2004, 10, new object[] { placement.EntityId, 0 }));
+                var belowFloor = new byte[12];
+                belowFloor[0] = 1;
+                belowFloor[1] = 1;
+                BitConverter.GetBytes(placement.EntityId).CopyTo(belowFloor, 4);
+                BitConverter.GetBytes(butterflyRecoveryBase + i * 2).CopyTo(belowFloor, 8);
+                recovery.Instructions.Add(new EMEVD.Instruction(3, 2, belowFloor));
+                recovery.Instructions.Add(IfAliveInstruction(1, placement.EntityId));
+                recovery.Instructions.Add(new EMEVD.Instruction(0, 0, new byte[] { 0, 1, 1, 0 }));
+                recovery.Instructions.Add(new EMEVD.Instruction(2004, 1, new object[] { placement.EntityId, 0 }));
+                recovery.Instructions.Add(new EMEVD.Instruction(2004, 41,
+                    new object[] { placement.EntityId, 1, butterflyRecoveryBase + i * 2 + 1, -1 }));
+                recovery.Instructions.Add(new EMEVD.Instruction(2004, 13,
+                    new object[] { placement.EntityId, butterflyRecoveryBase + i * 2 + 1 }));
+                recovery.Instructions.Add(new EMEVD.Instruction(2004, 10, new object[] { placement.EntityId, 0 }));
+                recovery.Instructions.Add(ClearSpecialStandbyInstruction(placement.EntityId));
+                recovery.Instructions.Add(new EMEVD.Instruction(2004, 1, new object[] { placement.EntityId, 1 }));
+                recovery.Instructions.Add(new EMEVD.Instruction(2004, 20, new object[] { placement.EntityId }));
+                recovery.Instructions.Add(new EMEVD.Instruction(1001, 0, new object[] { 1f }));
+                recovery.Instructions.Add(new EMEVD.Instruction(1000, 4, new object[] { 1 }));
+                RegisterCustomEvent(recovery);
             }
             var asylumGwyndolin = mapGroup.FirstOrDefault(placement =>
                 placement.SlotId == "m18_01_00_00:c2232_0000" &&
@@ -3732,15 +3898,53 @@ static List<PatchedFile> PatchBossNames(
                 containment.Instructions.Add(new EMEVD.Instruction(2004, 13,
                     new object[] { artoriasButterfly.EntityId, 1212981 }));
                 containment.Instructions.Add(new EMEVD.Instruction(2004, 10,
-                    new object[] { artoriasButterfly.EntityId, 1 }));
-                containment.Instructions.Add(ForceAnimationInstruction(
-                    artoriasButterfly.EntityId, 3020, true));
+                    new object[] { artoriasButterfly.EntityId, 0 }));
+                containment.Instructions.Add(ClearSpecialStandbyInstruction(
+                    artoriasButterfly.EntityId));
                 containment.Instructions.Add(new EMEVD.Instruction(2004, 1,
                     new object[] { artoriasButterfly.EntityId, 1 }));
                 containment.Instructions.Add(new EMEVD.Instruction(2004, 20,
                     new object[] { artoriasButterfly.EntityId }));
                 containment.Instructions.Add(new EMEVD.Instruction(1000, 4, new object[] { 1 }));
                 RegisterCustomEvent(containment);
+            }
+            if (wakeSecondGargoyle)
+            {
+                var wake = new EMEVD.Event(nextCustomEventId++, EMEVD.Event.RestBehaviorType.Restart);
+                var flagOff = new byte[8];
+                flagOff[0] = 1;
+                BitConverter.GetBytes(3).CopyTo(flagOff, 4);
+                wake.Instructions.Add(new EMEVD.Instruction(3, 0, flagOff));
+                var lowHealth = new byte[16];
+                lowHealth[0] = 1;
+                BitConverter.GetBytes(1010800).CopyTo(lowHealth, 4);
+                BitConverter.GetBytes(5).CopyTo(lowHealth, 8);
+                BitConverter.GetBytes(0.6f).CopyTo(lowHealth, 12);
+                wake.Instructions.Add(new EMEVD.Instruction(4, 2, lowHealth));
+                wake.Instructions.Add(IfAliveInstruction(1, 1010801));
+                wake.Instructions.Add(new EMEVD.Instruction(0, 0, new byte[] { 0, 1, 1, 0 }));
+                // Let the original arrival sequence finish before retrying.
+                wake.Instructions.Add(new EMEVD.Instruction(1001, 0, new object[] { 3f }));
+                wake.Instructions.Add(ClearSpecialStandbyInstruction(1010801));
+                wake.Instructions.Add(new EMEVD.Instruction(2004, 2, new object[] { 1010801, 6 }));
+                wake.Instructions.Add(new EMEVD.Instruction(2004, 15, new object[] { 1010801, 0 }));
+                wake.Instructions.Add(new EMEVD.Instruction(2004, 1, new object[] { 1010801, 1 }));
+                wake.Instructions.Add(new EMEVD.Instruction(2004, 20, new object[] { 1010801 }));
+                wake.Instructions.Add(IfDeadInstruction(0, 1010801));
+                RegisterCustomEvent(wake);
+            }
+            if (recoverLordReward)
+            {
+                var reward = new EMEVD.Event(nextCustomEventId++, EMEVD.Event.RestBehaviorType.Restart);
+                reward.Instructions.Add(IfEventFlagEnabledInstruction(0, lordReward.BossFlag));
+                // Give the game's normal reward event time to complete first.
+                reward.Instructions.Add(new EMEVD.Instruction(1001, 0, new object[] { 10f }));
+                var unclaimed = new byte[8];
+                BitConverter.GetBytes(lordClaimFlag).CopyTo(unclaimed, 4);
+                reward.Instructions.Add(new EMEVD.Instruction(3, 0, unclaimed));
+                reward.Instructions.Add(new EMEVD.Instruction(2003, 36, new object[] { lordReward.Lot }));
+                reward.Instructions.Add(IfEventFlagEnabledInstruction(0, lordClaimFlag));
+                RegisterCustomEvent(reward);
             }
             if (protectQuelaagFireKeeper)
             {
@@ -3818,14 +4022,11 @@ static List<PatchedFile> PatchBossNames(
                         new EMEVD.Instruction(
                             2004,
                             10,
-                            new object[] { entityId, 1 }));
+                            new object[] { entityId, 0 }));
                     InsertEventInstruction(
                         entry,
                         index + 3,
-                        ForceAnimationInstruction(
-                            entityId,
-                            3020,
-                            true));
+                        ClearSpecialStandbyInstruction(entityId));
                     InsertEventInstruction(
                         entry,
                         index + 4,
@@ -4105,8 +4306,9 @@ static List<PatchedFile> PatchBossNames(
             staticBridgeMapPlacements.Count > 0 ||
             disabledMapPlacements.Count > 0 ||
             forceCombatMapPlacements.Count > 0 ||
+            butterflyRecoveryMap.Length > 0 ||
             visiblePriscillaMapPlacements.Count > 0 ||
-            protectQuelaagFireKeeper)
+            protectQuelaagFireKeeper || wakeSecondGargoyle || recoverLordReward)
         {
             var constructor = verification.Events.Single(entry => entry.ID == 0);
             var nextCustomEventId = customEventBase;
@@ -4509,6 +4711,7 @@ static List<PatchedFile> PatchBossNames(
                      BitConverter.ToInt32(combatEvent.Instructions[0].ArgData, 4) != 11810000))
                     throw new InvalidDataException("Asylum revisit combat guard did not persist.");
                 var backreadOffset = placement.TargetModelName is "c2670" or "c2680" ||
+                    IsSkeletonModel(placement.TargetModelName) ||
                     placement.SlotId.Contains(":c2300_", StringComparison.Ordinal) ? 1 : 0;
                 if (backreadOffset == 1 &&
                     (combatEvent.Instructions.Count <= revisitOffset ||
@@ -4520,11 +4723,12 @@ static List<PatchedFile> PatchBossNames(
                 var instructions = combatEvent.Instructions.Skip(revisitOffset + backreadOffset).ToList();
                 var mimicOffset = placement.TargetModelName == "c2780" ? 2 : 0;
                 var bossRetryOffset = IsBossModel(placement.TargetModelName) ? 8 : 0;
+                var skeletonRetryOffset = IsSkeletonModel(placement.TargetModelName) ? 10 : 0;
                 var chestMimicReward =
                     placement.ChestMimic && placement.AwardItemLotId.HasValue;
                 var expectedRestBehavior = EMEVD.Event.RestBehaviorType.Restart;
                 var expectedInstructionCount =
-                    6 + mimicOffset + bossRetryOffset + (chestMimicReward ? 3 : 0);
+                    6 + mimicOffset + bossRetryOffset + skeletonRetryOffset + (chestMimicReward ? 3 : 0);
                 var invalidChestMimicReward = chestMimicReward &&
                     (instructions.Count < 3 ||
                      instructions[^3].Bank != 2003 ||
@@ -4569,14 +4773,37 @@ static List<PatchedFile> PatchBossNames(
                       instructions[6 + mimicOffset].Bank != 4 ||
                       instructions[6 + mimicOffset].ID != 0 ||
                       !instructions[7 + mimicOffset].ArgData.SequenceEqual(new byte[] { 0, 1, 1, 0 }))) ||
-                    instructions[5 + mimicOffset + bossRetryOffset].Bank != 4 ||
-                    instructions[5 + mimicOffset + bossRetryOffset].ID != 0 ||
+                    (skeletonRetryOffset > 0 &&
+                     (instructions[5 + mimicOffset].Bank != 4 || instructions[5 + mimicOffset].ID != 1 ||
+                      instructions[6 + mimicOffset].Bank != 3 || instructions[6 + mimicOffset].ID != 3 ||
+                      BitConverter.ToSingle(instructions[6 + mimicOffset].ArgData, 12) != 8f ||
+                      !instructions[8 + mimicOffset].ArgData.SequenceEqual(new byte[] { 1, 1, 255, 0 }) ||
+                      !instructions[9 + mimicOffset].ArgData.SequenceEqual(new byte[] { 0, 1, 1, 0 }))) ||
+                    instructions[5 + mimicOffset + bossRetryOffset + skeletonRetryOffset].Bank != 4 ||
+                    instructions[5 + mimicOffset + bossRetryOffset + skeletonRetryOffset].ID != 0 ||
                     !IsInitialized(eventId))
                 {
                     throw new InvalidDataException(
                         $"Forced combat activation did not persist for " +
                         $"{placement.SlotId}.");
                 }
+            }
+            for (var i = 0; i < butterflyRecoveryMap.Length; i++)
+            {
+                var eventId = nextCustomEventId++;
+                var recovery = verification.Events.Single(entry => entry.ID == eventId);
+                if (recovery.RestBehavior != EMEVD.Event.RestBehaviorType.Restart ||
+                    recovery.Instructions.Count != 14 ||
+                    recovery.Instructions[0].Bank != 4 || recovery.Instructions[0].ID != 7 ||
+                    recovery.Instructions[1].Bank != 2004 || recovery.Instructions[1].ID != 10 ||
+                    BitConverter.ToInt32(recovery.Instructions[1].ArgData, 4) != 0 ||
+                    recovery.Instructions[2].Bank != 3 || recovery.Instructions[2].ID != 2 ||
+                    BitConverter.ToInt32(recovery.Instructions[2].ArgData, 4) != butterflyRecoveryMap[i].EntityId ||
+                    BitConverter.ToInt32(recovery.Instructions[2].ArgData, 8) != butterflyRecoveryBase + i * 2 ||
+                    recovery.Instructions[6].Bank != 2004 || recovery.Instructions[6].ID != 41 ||
+                    BitConverter.ToInt32(recovery.Instructions[6].ArgData, 8) != butterflyRecoveryBase + i * 2 + 1 ||
+                    !IsInitialized(eventId))
+                    throw new InvalidDataException("Butterfly fall recovery event did not persist.");
             }
             if (mapId == "m14_00_00_00" && mapGroup.Any(placement =>
                     placement.SlotId == "m14_00_00_00:c5280_0000" &&
@@ -4619,6 +4846,38 @@ static List<PatchedFile> PatchBossNames(
                     containment.Instructions[^1].ID != 4 ||
                     !IsInitialized(eventId))
                     throw new InvalidDataException("Artorias Butterfly containment event did not persist.");
+            }
+            if (wakeSecondGargoyle)
+            {
+                var eventId = nextCustomEventId++;
+                var wake = verification.Events.Single(entry => entry.ID == eventId);
+                if (wake.RestBehavior != EMEVD.Event.RestBehaviorType.Restart ||
+                    wake.Instructions.Count != 11 ||
+                    wake.Instructions[1].Bank != 4 || wake.Instructions[1].ID != 2 ||
+                    BitConverter.ToInt32(wake.Instructions[1].ArgData, 4) != 1010800 ||
+                    BitConverter.ToSingle(wake.Instructions[1].ArgData, 12) != 0.6f ||
+                    wake.Instructions[8].Bank != 2004 || wake.Instructions[8].ID != 1 ||
+                    BitConverter.ToInt32(wake.Instructions[8].ArgData, 0) != 1010801 ||
+                    BitConverter.ToInt32(wake.Instructions[8].ArgData, 4) != 1 ||
+                    !IsInitialized(eventId))
+                    throw new InvalidDataException("Second Gargoyle combat retry did not persist.");
+            }
+            if (recoverLordReward)
+            {
+                var eventId = nextCustomEventId++;
+                var reward = verification.Events.Single(entry => entry.ID == eventId);
+                if (reward.RestBehavior != EMEVD.Event.RestBehaviorType.Restart ||
+                    reward.Instructions.Count != 5 ||
+                    reward.Instructions[0].Bank != 3 || reward.Instructions[0].ID != 0 ||
+                    reward.Instructions[0].ArgData[1] != 1 ||
+                    BitConverter.ToInt32(reward.Instructions[0].ArgData, 4) != lordReward.BossFlag ||
+                    reward.Instructions[2].Bank != 3 || reward.Instructions[2].ID != 0 ||
+                    reward.Instructions[2].ArgData[1] != 0 ||
+                    BitConverter.ToInt32(reward.Instructions[2].ArgData, 4) != lordClaimFlag ||
+                    reward.Instructions[3].Bank != 2003 || reward.Instructions[3].ID != 36 ||
+                    BitConverter.ToInt32(reward.Instructions[3].ArgData, 0) != lordReward.Lot ||
+                    !IsInitialized(eventId))
+                    throw new InvalidDataException("Lord reward recovery event did not persist.");
             }
             if (protectQuelaagFireKeeper)
             {
@@ -4740,15 +4999,14 @@ static List<PatchedFile> PatchBossNames(
                       butterflyEntityIds.Contains(
                           BitConverter.ToInt32(instruction.ArgData, 0)) &&
                       BitConverter.ToInt32(instruction.ArgData, 4) == 3020) &&
-                    // Butterfly replacements need gravity re-enabled after
-                    // the boss bar starts; this is generated by the
-                    // randomizer, not a leftover destination-boss action.
+                    // Butterfly replacements keep gravity disabled after the
+                    // boss bar starts so their flying body does not fall.
                     !(instruction.Bank == 2004 &&
                       instruction.ID == 10 &&
                       instruction.ArgData.Length >= 8 &&
                       butterflyEntityIds.Contains(
                           BitConverter.ToInt32(instruction.ArgData, 0)) &&
-                      BitConverter.ToInt32(instruction.ArgData, 4) == 1))
+                      BitConverter.ToInt32(instruction.ArgData, 4) == 0))
                 {
                     var eventId = verification.Events.FirstOrDefault(entry =>
                         entry.Instructions.Contains(instruction))?.ID;
@@ -4794,7 +5052,7 @@ static List<PatchedFile> PatchBossNames(
                 {
                     if (index + 5 >= entry.Instructions.Count)
                         throw new InvalidDataException(
-                            $"Moonlight Butterfly landing sequence is incomplete " +
+                            $"Moonlight Butterfly flight setup is incomplete " +
                             $"for entity {entityId} in {mapId}.");
                     var disable = entry.Instructions[index + 1];
                     var gravity = entry.Instructions[index + 2];
@@ -4808,13 +5066,9 @@ static List<PatchedFile> PatchBossNames(
                         gravity.Bank != 2004 ||
                         gravity.ID != 10 ||
                         BitConverter.ToInt32(gravity.ArgData, 0) != entityId ||
-                        BitConverter.ToInt32(gravity.ArgData, 4) != 1 ||
-                        landing.Bank != 2003 ||
-                        landing.ID != 18 ||
-                        landing.ArgData.Length != 12 ||
+                        BitConverter.ToInt32(gravity.ArgData, 4) != 0 ||
+                        !IsClearSpecialStandbyInstruction(landing) ||
                         BitConverter.ToInt32(landing.ArgData, 0) != entityId ||
-                        BitConverter.ToInt32(landing.ArgData, 4) != 3020 ||
-                        landing.ArgData[9] != 1 ||
                         landingEnable.Bank != 2004 ||
                         landingEnable.ID != 1 ||
                         BitConverter.ToInt32(
@@ -4827,7 +5081,7 @@ static List<PatchedFile> PatchBossNames(
                             landingReplan.ArgData, 0) != entityId)
                     {
                         throw new InvalidDataException(
-                            $"Moonlight Butterfly did not start grounded for " +
+                            $"Moonlight Butterfly flight setup did not persist for " +
                             $"entity {entityId} in {mapId}.");
                     }
                     index += 4;

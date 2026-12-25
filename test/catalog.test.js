@@ -485,6 +485,14 @@ test("real catalog produces deterministic enemies with visibly different models"
         placement.forceCombatActivation === true,
     ),
   );
+  const activeSkeletons = ordinaryPlacements.filter((placement) =>
+    ["c2900", "c2910", "c2920", "c2930", "c2940", "c2950", "c2960"]
+      .includes(placement.targetModelName) && !placement.passiveUntilAttacked);
+  assert.ok(activeSkeletons.length > 0);
+  assert.ok(activeSkeletons.every((placement) =>
+    placement.entityId >= 0 && placement.forceCombatActivation === true &&
+    (placement.baseThinkParamId === undefined ||
+      placement.baseThinkParamId === slots.get(placement.sourceSlot).thinkParamId)));
   const activeDarkrootPath = ordinaryPlacements.filter(
     (placement) =>
       ["m12_00_00_00", "m12_00_00_01"].includes(placement.map) &&
@@ -1575,6 +1583,7 @@ test("reported boss replacements retain deferred arena activation", async () => 
   for (const [seed, slot, model, region] of [
     ["feedback-aggro-4", "m10_01_00_00:c2250_0000", "c2232", 1012896],
     ["feedback-aggro-9", "m15_00_00_00:c2320_0000", "c5210", 1502996],
+    ["ornstein-taurus-19", "m10_01_00_00:c2250_0000", "c5270", 1012896],
   ]) {
     const result = generate({ ...defaultConfig, seed, randomizeItems: false,
       randomizeShops: false }, { gameCatalog });
@@ -1863,7 +1872,8 @@ test("Lord Souls never occupy conditional or random boss reward slots", async ()
         assert.ok(placements.every((entry) =>
           !conditionalBossRows.has(entry.rowId) || !entry.progression));
         assert.ok(lordSouls.every((entry) =>
-          entry.progression && !conditionalBossRows.has(entry.rowId)));
+          entry.progression && entry.targetPool === "world" &&
+          !conditionalBossRows.has(entry.rowId)));
         assert.ok(placements.some((entry) => entry.rowId === 52710000));
         assert.ok(placements.some((entry) => entry.sourceRowId === 52710000));
       }
@@ -1882,6 +1892,15 @@ test("Lord Souls never occupy conditional or random boss reward slots", async ()
   assert.ok(!conditionalBossRows.has(vessel.rowId));
   assert.ok(vesselPlacements.every((entry) =>
     entry.itemCategory !== 0x40000000 || ![2500, 2501, 2502, 2503].includes(entry.itemId)));
+  const mimicResult = generate({
+    ...defaultConfig, seed: "lord-mimic-0", randomizeLordSouls: true,
+    randomizeItems: false, mimicChance: 100,
+  }, { gameCatalog });
+  const mimicSouls = mimicResult.placements.items.filter((entry) =>
+    entry.itemCategory === 0x40000000 && [2500, 2501, 2502, 2503].includes(entry.itemId));
+  assert.equal(mimicSouls.length, 4);
+  const mimicRewards = new Set(mimicResult.placements.chestMimics.map((entry) => entry.awardItemLotId));
+  assert.ok(mimicSouls.every((entry) => !mimicRewards.has(entry.rowId)));
 });
 
 test("requested event-bound shop goods randomize while the remainder stay protected", async () => {

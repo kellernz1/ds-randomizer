@@ -146,6 +146,9 @@ const activeReplacementThinkParams = new Map([
 ]);
 const forceCombatActivationModels = new Set([
   "c2280", "c2300", "c2670", "c2680", "c2780",
+  // Skeleton variants can retain a dormant state outside their native maps.
+  // Preserve each variant's own battle goal but wake it after streaming in.
+  "c2900", "c2910", "c2920", "c2930", "c2940", "c2950", "c2960",
 ]);
 const tangibleGhostModels = new Set(["c2670", "c2680"]);
 const asylumPassiveSlots = new Set([
@@ -1359,14 +1362,11 @@ function shuffledPortableBosses(rng, archetypeKeys, archetypes) {
       const targetModel = targetKey.split(":")[0];
       return (
         replacementKey !== targetKey &&
-        // The Butterfly has no reliable collision with the suspended upper
-        // Asylum Demon floor. Gravity makes it continue into the lower Stray
-        // Demon arena, so keep it out of this one destination.
+        // The Butterfly has no verified safe placement on the suspended
+        // upper Asylum Demon floor.
         !(targetKey === "c2232:223200" && replacementModel === "c3230") &&
-        // Smough's arena controls the actor across a phase transition. The
-        // Butterfly's forced landing can place it beneath that arena's floor;
-        // keep this pair out while retaining the Butterfly in all other
-        // eligible encounters, including Ornstein's slot.
+        // Smough's multi-actor phase transition has no verified Butterfly
+        // recovery position. The Butterfly remains available elsewhere.
         !(targetModel === "c2360" && replacementModel === "c3230") &&
         // Phase-two Ornstein inherits phase one's assignment below. Do not
         // consume the sole Butterfly assignment on the discarded phase-two
@@ -1963,6 +1963,20 @@ function randomizeExtractedItemLots(
     let sources = stream === "all-item-sources" || stream === "progression-item-sources"
       ? shuffledWithoutDlcRestrictedItems(rng, targets)
       : shuffledWithoutEquivalentItems(rng, targets);
+    if (stream === "progression-item-sources" && config.randomizeLordSouls) {
+      // A boss can die through a kill plane without awarding its item lot.
+      // Place all four Lord Souls at persistent world pickups instead.
+      for (let index = 0; index < targets.length; index++) {
+        if (!isLordSoulEntry(sources[index]) || targets[index].pool === "world") continue;
+        const donor = targets.findIndex((target, candidate) =>
+          target.pool === "world" && !isLordSoulEntry(sources[candidate]) &&
+          !hasSameItemIdentity(sources[index], target) &&
+          !hasSameItemIdentity(sources[candidate], targets[index]));
+        if (donor < 0)
+          throw new Error("Not enough safe progression pickups for the four Lord Souls.");
+        [sources[index], sources[donor]] = [sources[donor], sources[index]];
+      }
+    }
     if (stream === "all-item-sources") {
       sources = keepConsumableSoulsInFiniteShops(targets, sources);
     }
@@ -3147,7 +3161,7 @@ export function generate(inputConfig, { gameCatalog = null } = {}) {
               ? "The Lordvessel was shuffled within progression and boss reward locations."
               : "The Lordvessel stayed at its original location.",
             config.randomizeLordSouls
-              ? "Lord Soul rewards were shuffled within progression and boss reward locations."
+              ? "Lord Souls were shuffled among protected world pickups."
               : "Lord Soul rewards stayed at their original locations.",
             config.randomizeEnemyDrops
               ? "Enemy drops joined the enabled global item pool."

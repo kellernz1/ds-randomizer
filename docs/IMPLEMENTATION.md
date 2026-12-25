@@ -48,10 +48,14 @@ files; source hashes prevent applying it to a different installation state.
   slots and keep linked dragon units intact
 - An optional progression-only item pool keeps protected progression items
   among protected progression locations
-- Independent Lordvessel and Lord Soul toggles shuffle those rewards among
-  protected progression locations and guaranteed, unconditional boss rewards.
+- The Lord Soul toggle places all four souls at protected world pickups, so a
+  broken boss death or conditional drop cannot consume a required soul. The
+  Lordvessel toggle also allows guaranteed, unconditional boss rewards.
   Conditional rewards such as the Leo Ring and random boss drops remain in the
   ordinary item pool and cannot receive progression items in this mode.
+- Lord boss arenas also check their original reward lot after the victory flag
+  and grant it if its unique acquisition flag is still unset. This covers
+  missing vanilla-position rewards while preventing repeat grants.
 - Lord Soul rewards are recognized by their GoodsParam IDs rather than
   localized display text; DLC progression world lots stay vanilla when the
   progression pool is isolated
@@ -188,9 +192,9 @@ files; source hashes prevent applying it to a different installation state.
   scenery rather than enemies. They remain in their vanilla Kiln sequence and
   cannot replace combatants or be replaced in ordinary enemy locations.
 - The first Asylum boss starts directly on its actual encounter floor and its
-  vanilla rooftop warp is removed, preventing pre-fight fall damage. A
-  Moonlight Butterfly replacement has AI held while landing animation 3020
-  completes, then resumes its native battle AI.
+  vanilla rooftop warp is removed, preventing pre-fight fall damage. Portable
+  Moonlight Butterflies retain flight, with a below-floor recovery event in
+  each eligible boss arena.
 - The first Asylum boss AI is enabled for the opening encounter, paused and
   stripped of its target by the vanilla side-gate closing flag, then enabled
   again only after the player traverses the upper boss fog gate.
