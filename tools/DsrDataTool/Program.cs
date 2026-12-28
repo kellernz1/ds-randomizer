@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.52";
+const string RandomizerVersion = "0.6.53";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -2414,6 +2414,20 @@ static void InsertEventInstruction(
     int index,
     EMEVD.Instruction instruction)
 {
+    // The O&S transition branches over the complete first phase-two path.
+    // Keep its relative target stable when inserting a wake-up instruction.
+    if (entry.ID == 11515396)
+    {
+        for (var position = 0; position < index; position++)
+        {
+            var branch = entry.Instructions[position];
+            if (branch.Bank != 1000 || branch.ID != 7 || branch.ArgData.Length < 1)
+                continue;
+            var destination = position + 1 + branch.ArgData[0];
+            if (index <= destination)
+                branch.ArgData[0] = checked((byte)(branch.ArgData[0] + 1));
+        }
+    }
     foreach (var parameter in entry.Parameters.Where(parameter =>
                  parameter.InstructionIndex >= index))
         parameter.InstructionIndex++;
@@ -3152,7 +3166,8 @@ static List<PatchedFile> PatchBossNames(
         {
             var entityId = BitConverter.ToInt32(entry.Instructions[index].ArgData, 0);
             if ((mapId == "m15_00_00_00" && entityId == 1500800) ||
-                (mapId == "m10_01_00_00" && entityId == 1010700))
+                (mapId == "m10_01_00_00" && entityId == 1010700) ||
+                (mapId == "m15_01_00_00" && entityId is 1510800 or 1510801 or 1510810 or 1510650))
             {
                 // Preserve relative skip counts in the original Taurus and
                 // Iron Golem events while removing their model-specific action.
@@ -4046,6 +4061,17 @@ static List<PatchedFile> PatchBossNames(
                 }
                 if (!randomizedEntityIds.Contains(entityId))
                     continue;
+                if (mapId == "m15_01_00_00" && mapGroup.Any(placement =>
+                        placement.EntityId == entityId &&
+                        placement.TargetModelName is "c2230" or "c2231" or "c2232"))
+                {
+                    // The arena can restore a boss's standby state during its
+                    // intro or phase change, after the constructor wake-up.
+                    InsertEventInstruction(entry, index + 1,
+                        ClearSpecialStandbyInstruction(entityId));
+                    index++;
+                    changed++;
+                }
                 if (butterflyEntityIds.Contains(entityId))
                 {
                     InsertEventInstruction(
@@ -5834,6 +5860,7 @@ static GameParamPatchResult? PatchGameParam(
         "shop");
     var recoveryFlagRemaps = ApplyItemAssignments(
         itemLotParam, shopParam, charaParam, itemAssignments);
+    LimitRepeatedEnemyEquipmentDrops(itemLotParam, shopParam, catalog, itemAssignments);
     var guaranteedEnemyDropRowIds = guaranteedEnemyDrops
         ? catalog.EnemyDropLots.Select(lot => lot.RowId).Distinct().ToList()
         : new List<int>();
@@ -6985,6 +7012,51 @@ static Dictionary<int, int> ApplyItemAssignments(
         recoveryFlagRemaps[sourceFlag] = targetFlag;
     }
     return recoveryFlagRemaps;
+}
+
+static void LimitRepeatedEnemyEquipmentDrops(
+    PARAM itemLotParam,
+    PARAM shopParam,
+    GameCatalog catalog,
+    List<ItemAssignment> assignments)
+{
+    // Per-slot acquisition flags suppress repeat equipment without suppressing
+    // the consumables or other equipment in the same enemy drop table.
+    var excluded = catalog.WorldItemLots.Select(lot => lot.RowId)
+        .Concat(catalog.Gifts.Select(lot => lot.RowId))
+        .Concat(catalog.BossRewardLots.Select(lot => lot.RowId))
+        .Concat(catalog.LordSoulLots.Select(lot => lot.RowId))
+        .ToHashSet();
+    var eligible = catalog.EnemyDropLots.Select(lot => lot.RowId)
+        .Where(id => id >= 20_000_000 && !excluded.Contains(id)).ToHashSet();
+    var usedFlags = itemLotParam.Rows.Select(row => GetCellInt(row, "getItemFlagId", -1))
+        .Concat(itemLotParam.Rows.SelectMany(row => Enumerable.Range(1, 8)
+            .Select(slot => GetCellInt(row, $"getItemFlagId{slot:00}", 0))))
+        .Concat(shopParam.Rows.Select(row => GetCellInt(row, "eventFlag", -1)))
+        .Where(flag => flag > 0).ToHashSet();
+    var flagsByItem = new Dictionary<(int, int), int>();
+    var nextFlag = 19_500_000;
+    var rows = itemLotParam.Rows.ToDictionary(row => row.ID);
+    foreach (var item in assignments.Where(a => a.TargetKind == "lot" &&
+                 eligible.Contains(a.RowId) && a.TargetSlot.HasValue &&
+                 a.EquipType is 0 or 1 or 2)
+             .OrderBy(a => a.RowId).ThenBy(a => a.TargetSlot))
+    {
+        var row = rows[item.RowId];
+        // Keep vanilla one-time rewards and any existing per-slot flags intact.
+        if (GetCellInt(row, "getItemFlagId", -1) > 0) continue;
+        var field = $"getItemFlagId{item.TargetSlot:00}";
+        if (GetCellInt(row, field, 0) != 0) continue;
+        var key = (item.ItemCategory, item.ItemId);
+        if (!flagsByItem.TryGetValue(key, out var flag))
+        {
+            while (usedFlags.Contains(nextFlag)) nextFlag++;
+            flag = nextFlag++;
+            usedFlags.Add(flag);
+            flagsByItem.Add(key, flag);
+        }
+        SetCell(row, field, flag);
+    }
 }
 
 static HashSet<int> ReadEventAwardItemLots(string eventPath)
