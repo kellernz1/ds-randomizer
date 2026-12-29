@@ -1893,6 +1893,13 @@ test("Lord Souls never occupy conditional or random boss reward slots", async ()
         assert.ok(lordSouls.every((entry) =>
           entry.progression && entry.targetPool === "world" &&
           !conditionalBossRows.has(entry.rowId)));
+        if (randomizeLordvessel) {
+          const vessels = placements.filter((entry) =>
+            entry.itemCategory === 0x40000000 && entry.itemId === 2510);
+          assert.equal(vessels.length, 1);
+          assert.ok(vessels[0].targetPool === "world" &&
+            [1010000, 1010140, 1020210].includes(vessels[0].rowId));
+        }
         assert.ok(placements.some((entry) => entry.rowId === 52710000));
         assert.ok(placements.some((entry) => entry.sourceRowId === 52710000));
       }
@@ -1908,11 +1915,14 @@ test("Lord Souls never occupy conditional or random boss reward slots", async ()
   ];
   const vessel = vesselPlacements.find((entry) => entry.sourceRowId === 1090);
   assert.ok(vessel?.progression);
+  assert.equal(vessel.targetPool, "world");
+  assert.ok([1010000, 1010140, 1020210].includes(vessel.rowId));
   assert.ok(!conditionalBossRows.has(vessel.rowId));
   assert.ok(vesselPlacements.every((entry) =>
     entry.itemCategory !== 0x40000000 || ![2500, 2501, 2502, 2503].includes(entry.itemId)));
   const mimicResult = generate({
     ...defaultConfig, seed: "lord-mimic-0", randomizeLordSouls: true,
+    randomizeLordvessel: true,
     randomizeItems: false, mimicChance: 100,
   }, { gameCatalog });
   const mimicSouls = mimicResult.placements.items.filter((entry) =>
@@ -1920,6 +1930,10 @@ test("Lord Souls never occupy conditional or random boss reward slots", async ()
   assert.equal(mimicSouls.length, 4);
   const mimicRewards = new Set(mimicResult.placements.chestMimics.map((entry) => entry.awardItemLotId));
   assert.ok(mimicSouls.every((entry) => !mimicRewards.has(entry.rowId)));
+  const mimicVessel = mimicResult.placements.items.find((entry) =>
+    entry.itemCategory === 0x40000000 && entry.itemId === 2510);
+  assert.ok(mimicVessel && [1010000, 1010140, 1020210].includes(mimicVessel.rowId));
+  assert.ok(!mimicRewards.has(mimicVessel.rowId));
 });
 
 test("requested event-bound shop goods randomize while the remainder stay protected", async () => {

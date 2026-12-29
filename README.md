@@ -4,7 +4,7 @@ A standalone, deterministic randomizer for **Dark Souls Remastered** on
 Windows. Choose what to randomize before opening the game, generate a seed, and
 activate it directly from the desktop launcher.
 
-Current version: **0.6.53**.
+Current version: **0.6.54**.
 
 Fashion Souls can randomize the helmet, chest armor, gauntlets, and leg armor
 equipped by human NPCs while preserving their weapons, AI, teams, and body parts.
@@ -51,7 +51,7 @@ download an executable. That edition requires Node.js 20+ and the .NET 8 SDK.
 - Independent enemy seed and enemy-model exclusion list
 - Optional exclusion of Gravelord black-phantom enemies from the regular shuffle
 - Optional intact Bed of Chaos arena floor; the default keeps its vanilla route
-- Optional Lord Soul shuffling into protected world pickups and Lordvessel shuffling among progression locations
+- Optional Lord Soul shuffling into protected world pickups and Lordvessel shuffling into accessible early-world pickups
 - Reproducible seeds that can be exported and shared
 - Spoiler log and `cheat-locations.txt` reports in the generated output folder
 - Safe package activation and vanilla restoration

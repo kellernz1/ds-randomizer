@@ -1,6 +1,6 @@
 {
   "name": "dsr-randomizer",
-  "version": "0.6.53",
+  "version": "0.6.54",
   "private": true,
   "description": "Configurable, deterministic randomizer for Dark Souls Remastered",
   "author": "kellernz1",

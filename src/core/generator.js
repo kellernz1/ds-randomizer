@@ -31,14 +31,19 @@ const gravelordNpcIds = new Set([
   ...Array.from({ length: 15 }, (_, index) => 349200 + index),
 ]);
 const lordSoulGoodsIds = new Set([2500, 2501, 2502, 2503]);
-// These reward lots are unconditional, single-item boss drops. Other boss
-// rewards include the order-dependent Leo Ring, random demon weapons, and
-// mutually exclusive Pinwheel masks, so they cannot hold required items.
+// Selected boss reward lots participate in the progression pool. Even these
+// rewards are not reliably awarded by every randomized encounter, so the
+// Lordvessel and Lord Souls are separately restricted to world pickups.
 const guaranteedBossProgressionLotIds = new Set([
   2560, 2580, 2630, 2640, 22300000, 22310000,
 ]);
 const isLordSoulEntry = (entry) =>
   entry.category === 0x40000000 && lordSoulGoodsIds.has(Number(entry.itemId));
+const isLordvesselEntry = (entry) =>
+  entry.category === 0x40000000 && Number(entry.itemId) === 2510;
+// These persistent pickups can be reached before placing the Lordvessel,
+// without depending on a randomized key or a boss's conditional drop.
+const earlyLordvesselLotIds = new Set([1010000, 1010140, 1020210]);
 const dragonBodyModels = new Set([
   "c2300", // Titanite Demon
   "c2730", // Crossbreed Priscilla
@@ -1971,17 +1976,27 @@ function randomizeExtractedItemLots(
     let sources = stream === "all-item-sources" || stream === "progression-item-sources"
       ? shuffledWithoutDlcRestrictedItems(rng, targets)
       : shuffledWithoutEquivalentItems(rng, targets);
-    if (stream === "progression-item-sources" && config.randomizeLordSouls) {
-      // A boss can die through a kill plane without awarding its item lot.
-      // Place all four Lord Souls at persistent world pickups instead.
-      for (let index = 0; index < targets.length; index++) {
-        if (!isLordSoulEntry(sources[index]) || targets[index].pool === "world") continue;
+    if (stream === "progression-item-sources" && lordRewardsEnabled) {
+      const isRequired = (source) =>
+        (config.randomizeLordSouls && isLordSoulEntry(source)) ||
+        (config.randomizeLordvessel && isLordvesselEntry(source));
+      const safeTarget = (source, target) => target.pool === "world" &&
+        (!isLordvesselEntry(source) || earlyLordvesselLotIds.has(target.rowId));
+      // Boss drops can be conditional or skipped by a kill plane. Place the
+      // Lordvessel and Lord Souls at persistent pickups, and prevent the
+      // vessel from ending up behind an area that requires it.
+      const requiredSources = sources.filter(isRequired).sort((left, right) =>
+        Number(isLordvesselEntry(right)) - Number(isLordvesselEntry(left)));
+      for (const source of requiredSources) {
+        const index = sources.indexOf(source);
+        if (!isRequired(sources[index]) || safeTarget(sources[index], targets[index])) continue;
         const donor = targets.findIndex((target, candidate) =>
-          target.pool === "world" && !isLordSoulEntry(sources[candidate]) &&
+          safeTarget(sources[index], target) &&
+          (!isRequired(sources[candidate]) || isLordvesselEntry(source)) &&
           !hasSameItemIdentity(sources[index], target) &&
           !hasSameItemIdentity(sources[candidate], targets[index]));
         if (donor < 0)
-          throw new Error("Not enough safe progression pickups for the four Lord Souls.");
+          throw new Error("Not enough safe progression pickups for the Lordvessel and Lord Souls.");
         [sources[index], sources[donor]] = [sources[donor], sources[index]];
       }
     }
@@ -3166,7 +3181,7 @@ export function generate(inputConfig, { gameCatalog = null } = {}) {
                 ? "NPC gifts were preserved apart from the separately randomized Lordvessel."
                 : "NPC gifts were preserved.",
             config.randomizeLordvessel
-              ? "The Lordvessel was shuffled within progression and boss reward locations."
+              ? "The Lordvessel was shuffled among accessible early-world progression pickups."
               : "The Lordvessel stayed at its original location.",
             config.randomizeLordSouls
               ? "Lord Souls were shuffled among protected world pickups."
