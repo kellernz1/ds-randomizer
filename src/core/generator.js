@@ -1285,10 +1285,10 @@ function randomizeExtractedEnemies(config, catalog, dragonPlan, bossPlan) {
     const requiresCombatEvent =
       forceCombatActivationModels.has(replacement.modelName) ||
       darkrootButterflyPath;
-    // Necromancer-linked skeletons use a resurrection SpEffect that ordinary
-    // replacements cannot finish. It must not travel with either side when a
-    // skeleton and a different model exchange locations.
-    const removeSkeletonRevival = slot.modelName !== replacement.modelName &&
+    // Resurrection settings also differ between NPC variants of the same
+    // skeleton model. A changed actor must not inherit an incompatible
+    // necromancer effect or its destination's immortality event.
+    const removeSkeletonRevival = changed &&
       (["c2900", "c2910"].includes(slot.modelName) ||
        ["c2900", "c2910"].includes(replacement.modelName));
     const assignedEntityId =

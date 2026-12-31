@@ -729,8 +729,13 @@ test("Pisaca in a necromancer skeleton slot cannot inherit resurrection", async 
     assert.equal(pisaca.removeSkeletonRevival, true);
     assert.ok(Number.isInteger(pisaca.scaledNpcParamId));
     assert.equal(pisaca.entityId, 1300000);
+    const sameModelVariants = result.placements.enemies.filter((entry) =>
+      entry.modelName === "c2900" && entry.targetModelName === "c2900" && entry.changed);
+    assert.ok(sameModelVariants.length > 0);
+    assert.ok(sameModelVariants.every((entry) =>
+      entry.removeSkeletonRevival === true && Number.isInteger(entry.scaledNpcParamId)));
     assert.ok(result.placements.enemies
-      .filter((entry) => entry.modelName === "c2900" && entry.targetModelName === "c2900")
+      .filter((entry) => entry.modelName === "c2900" && !entry.changed)
       .every((entry) => entry.removeSkeletonRevival !== true));
   }
 });

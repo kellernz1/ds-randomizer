@@ -8,7 +8,7 @@ using SoulsFormats;
 
 const int SchemaVersion = 22;
 const int DataToolProtocolVersion = 1;
-const string RandomizerVersion = "0.6.54";
+const string RandomizerVersion = "0.6.55";
 const int ProgressiveEffectIdBase = 9_600_000;
 const int ProgressiveMilestoneCount = 7;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -2651,9 +2651,10 @@ static bool IsOrnsteinSmoughPhaseProtectionInstruction(
     mapId == "m15_01_00_00" &&
     instruction.Bank == 2004 &&
     instruction.ID == 12 &&
-    instruction.ArgData.Length >= 4 &&
-    // The arena's phase-two Smough actor uses 1510650; its vanilla
-    // immortality action is part of the Ornstein/Smough transition lifecycle.
+    instruction.ArgData.Length >= 8 &&
+    // Keep the phase transition's explicit release of immortality. Applying
+    // immortality to a replacement can strand it at zero HP indefinitely.
+    BitConverter.ToInt32(instruction.ArgData, 4) == 0 &&
     BitConverter.ToInt32(instruction.ArgData, 0) is 1510650 or 1510800 or 1510810;
 
 static bool IsStaticEnemyLifecycleInstruction(EMEVD.Instruction instruction)
@@ -2749,8 +2750,7 @@ static List<PatchedFile> PatchBossNames(
         placement.RemoveSkeletonRevival && placement.EntityId >= 0 &&
         placement.MapId is "m13_00_00_00" or "m13_01_00_00" &&
         slotsById.TryGetValue(placement.SlotId, out var slot) &&
-        slot.ModelName is "c2900" or "c2910" &&
-        slot.ModelName != placement.TargetModelName).ToList();
+        slot.ModelName is "c2900" or "c2910").ToList();
     var modelSpecificPlacements = allEnemyPlacements
         .Where(placement =>
             placement.EntityId >= 0 &&
